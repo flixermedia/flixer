@@ -82,6 +82,7 @@ mkdir -p \
   /etc/flixer /run/flixer-secrets /run/flixer-secrets/logger
 
 chown -R flixer:flixer "$DATA_PATH" /run/flixer-secrets
+chmod 0700 "$DATA_PATH/logs/logger"
 openssl rand -hex 32 >/etc/flixer/app-secret
 chmod 0640 /etc/flixer/app-secret
 chown root:flixer /etc/flixer/app-secret

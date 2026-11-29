@@ -137,6 +137,7 @@ as_root mkdir -p \
 if id flixer >/dev/null 2>&1; then
     as_root chown -R flixer:flixer "$DATA_PATH" /run/flixer-secrets
 fi
+as_root chmod 0700 "$DATA_PATH/logs/logger"
 
 if [ ! -s /etc/flixer/app-secret ]; then
     if ! $DRY_RUN; then
