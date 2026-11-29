@@ -49,7 +49,20 @@ jobs:
               run: |
                   for svc in postgresql redis-server nginx meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater; do
                     echo "Checking $svc..."
-                    docker exec flixer-ct systemctl is-active "$svc"
+                    ok=false
+                    for i in $(seq 1 15); do
+                      if docker exec flixer-ct systemctl is-active --quiet "$svc"; then
+                        echo "  active"
+                        ok=true
+                        break
+                      fi
+                      sleep 1
+                    done
+                    if [ "$ok" != "true" ]; then
+                      docker exec flixer-ct systemctl status "$svc" --no-pager || true
+                      docker exec flixer-ct journalctl -u "$svc" -n 30 --no-pager || true
+                      exit 1
+                    fi
                   done
                   docker exec flixer-ct curl -fsS http://127.0.0.1/healthz
                   for i in $(seq 1 15); do
