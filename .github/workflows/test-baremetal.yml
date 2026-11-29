@@ -42,8 +42,8 @@ jobs:
 
             - name: Run baremetal install.sh
               run: |
-                  docker cp deploy/baremetal/install.sh flixer-ct:/tmp/install.sh
-                  docker exec flixer-ct bash /tmp/install.sh --yes
+                  docker cp deploy/baremetal/install.sh flixer-ct:/root/install.sh
+                  docker exec flixer-ct bash /root/install.sh --yes
 
             - name: Verify systemd services and HTTP health
               run: |
