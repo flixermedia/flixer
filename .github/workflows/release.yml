@@ -146,12 +146,16 @@ jobs:
 
     publish-apt:
         needs: [release, deb]
-        if: (needs.release.outputs.release == 'true' || github.event_name == 'workflow_dispatch') && env.APT_DISPATCH_TOKEN != ''
+        if: needs.release.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
         runs-on: ubuntu-latest
         env:
             APT_DISPATCH_TOKEN: ${{ secrets.APT_DISPATCH_TOKEN }}
         steps:
             - run: |
+                  if [ -z "$APT_DISPATCH_TOKEN" ]; then
+                    echo "APT_DISPATCH_TOKEN not set; skipping apt publish."
+                    exit 0
+                  fi
                   curl -fsS -X POST \
                     -H "Authorization: Bearer $APT_DISPATCH_TOKEN" \
                     -H "Accept: application/vnd.github+json" \
