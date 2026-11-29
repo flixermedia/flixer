@@ -228,7 +228,11 @@ if [ -f "$NGINX_SITE_SRC" ] && ! $DRY_RUN; then
     as_root ln -sf /etc/nginx/sites-available/flixer.conf /etc/nginx/sites-enabled/flixer.conf
     as_root rm -f /etc/nginx/sites-enabled/default
     as_root nginx -t
-    as_root systemctl reload nginx
+    if systemctl is-active --quiet nginx; then
+        as_root systemctl reload nginx
+    else
+        as_root systemctl enable --now nginx
+    fi
 else
     run nginx -t
 fi
@@ -269,7 +273,7 @@ fi
 
 if $START; then
     info "Enabling and starting Flixer systemd services"
-    SERVICES=(flixer-secrets meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater)
+    SERVICES=(redis-server flixer-secrets meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater)
     if $WITH_AI; then
         SERVICES+=(flixer-ai)
     fi
