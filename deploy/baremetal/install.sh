@@ -158,8 +158,21 @@ if ! $DRY_RUN; then
     fi
 fi
 
-if [ ! -s "$DATA_PATH/logs/logger/tls.crt" ] && command -v flixer-logger >/dev/null 2>&1; then
-    as_root flixer-logger --init-cert --data-dir "$DATA_PATH" || true
+if [ ! -s "$DATA_PATH/logs/logger/tls.crt" ]; then
+    if ! $DRY_RUN; then
+        as_root openssl req -x509 -newkey rsa:2048 -nodes \
+            -keyout "$DATA_PATH/logs/logger/tls.key" \
+            -out "$DATA_PATH/logs/logger/tls.crt" \
+            -days 3650 -subj "/CN=127.0.0.1" \
+            -addext "subjectAltName=IP:127.0.0.1,DNS:localhost" >/dev/null 2>&1
+        as_root chmod 0644 "$DATA_PATH/logs/logger/tls.crt"
+        as_root chmod 0600 "$DATA_PATH/logs/logger/tls.key"
+        if id flixer >/dev/null 2>&1; then
+            as_root chown flixer:flixer "$DATA_PATH/logs/logger/tls.crt" "$DATA_PATH/logs/logger/tls.key"
+        fi
+    else
+        run openssl req -x509 -newkey rsa:2048 -nodes -out "$DATA_PATH/logs/logger/tls.crt"
+    fi
 fi
 
 if [ -f "$DATA_PATH/logs/logger/tls.crt" ]; then
@@ -168,6 +181,7 @@ if [ -f "$DATA_PATH/logs/logger/tls.crt" ]; then
 fi
 
 info "Configuring PostgreSQL database"
+as_root systemctl enable --now postgresql
 if command -v psql >/dev/null 2>&1 && ! $DRY_RUN; then
     su - postgres -c "psql -tc \"SELECT 1 FROM pg_roles WHERE rolname='flixer'\" | grep -q 1 || psql -c \"CREATE USER flixer WITH PASSWORD 'flixer';\""
     su - postgres -c "psql -tc \"SELECT 1 FROM pg_database WHERE datname='flixer'\" | grep -q 1 || psql -c \"CREATE DATABASE flixer OWNER flixer;\""

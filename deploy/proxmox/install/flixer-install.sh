@@ -88,7 +88,14 @@ chown root:flixer /etc/flixer/app-secret
 cp /etc/flixer/app-secret /run/flixer-secrets/app-secret
 chown flixer:flixer /run/flixer-secrets/app-secret
 
-flixer-logger --init-cert --data-dir "$DATA_PATH"
+openssl req -x509 -newkey rsa:2048 -nodes \
+  -keyout "$DATA_PATH/logs/logger/tls.key" \
+  -out "$DATA_PATH/logs/logger/tls.crt" \
+  -days 3650 -subj "/CN=127.0.0.1" \
+  -addext "subjectAltName=IP:127.0.0.1,DNS:localhost" >/dev/null 2>&1
+chmod 0644 "$DATA_PATH/logs/logger/tls.crt"
+chmod 0600 "$DATA_PATH/logs/logger/tls.key"
+chown flixer:flixer "$DATA_PATH/logs/logger/tls.crt" "$DATA_PATH/logs/logger/tls.key"
 cp "$DATA_PATH/logs/logger/tls.crt" /run/flixer-secrets/logger-ca.crt
 chmod 0644 /run/flixer-secrets/logger-ca.crt
 
