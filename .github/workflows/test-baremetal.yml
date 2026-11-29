@@ -77,5 +77,6 @@ jobs:
             - name: Dump logs on failure
               if: failure()
               run: |
+                  docker exec flixer-ct ss -tulpn || true
                   docker exec flixer-ct systemctl --failed || true
-                  docker exec flixer-ct journalctl -n 100 --no-pager || true
+                  docker exec flixer-ct journalctl -u flixer-api -n 80 --no-pager || true
