@@ -100,7 +100,8 @@ chown flixer:flixer "$DATA_PATH/logs/logger/tls.crt" "$DATA_PATH/logs/logger/tls
 cp "$DATA_PATH/logs/logger/tls.crt" /run/flixer-secrets/logger-ca.crt
 chmod 0644 /run/flixer-secrets/logger-ca.crt
 
-su - postgres -c "psql -tc \"SELECT 1 FROM pg_roles WHERE rolname='flixer'\" | grep -q 1 || psql -c \"CREATE USER flixer WITH PASSWORD 'flixer';\""
+su - postgres -c "psql -tc \"SELECT 1 FROM pg_roles WHERE rolname='flixer'\" | grep -q 1 || psql -c \"CREATE USER flixer WITH SUPERUSER PASSWORD 'flixer';\""
+su - postgres -c "psql -c \"ALTER USER flixer WITH SUPERUSER;\""
 su - postgres -c "psql -tc \"SELECT 1 FROM pg_database WHERE datname='flixer'\" | grep -q 1 || psql -c \"CREATE DATABASE flixer OWNER flixer;\""
 
 cat <<EOF >/etc/flixer/flixer.env

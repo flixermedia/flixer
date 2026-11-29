@@ -184,7 +184,8 @@ fi
 info "Configuring PostgreSQL database"
 as_root systemctl enable --now postgresql
 if command -v psql >/dev/null 2>&1 && ! $DRY_RUN; then
-    su - postgres -c "psql -tc \"SELECT 1 FROM pg_roles WHERE rolname='flixer'\" | grep -q 1 || psql -c \"CREATE USER flixer WITH PASSWORD 'flixer';\""
+    su - postgres -c "psql -tc \"SELECT 1 FROM pg_roles WHERE rolname='flixer'\" | grep -q 1 || psql -c \"CREATE USER flixer WITH SUPERUSER PASSWORD 'flixer';\""
+    su - postgres -c "psql -c \"ALTER USER flixer WITH SUPERUSER;\""
     su - postgres -c "psql -tc \"SELECT 1 FROM pg_database WHERE datname='flixer'\" | grep -q 1 || psql -c \"CREATE DATABASE flixer OWNER flixer;\""
 else
     run psql -c "CREATE DATABASE flixer OWNER flixer;"
