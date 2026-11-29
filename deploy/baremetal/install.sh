@@ -195,7 +195,6 @@ if [ ! -f /etc/flixer/flixer.env ] || [ "$MODE" = "fresh" ]; then
     if ! $DRY_RUN; then
         cat <<EOF | as_root tee /etc/flixer/flixer.env >/dev/null
 NODE_ENV=production
-PORT=8081
 DATA_PATH=$DATA_PATH
 STREAM_MEDIA_ROOT=$MEDIA_PATH
 DATABASE_URL=postgres://flixer:flixer@127.0.0.1:5432/flixer

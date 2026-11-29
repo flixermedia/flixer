@@ -74,6 +74,7 @@ Type=simple
 User=flixer
 Group=flixer
 WorkingDirectory=/opt/flixer/api
+Environment=PORT=8081
 EnvironmentFile=-/etc/flixer/flixer.env
 ExecStart=/opt/flixer/node/bin/node /opt/flixer/api/dist/index.js
 Restart=always

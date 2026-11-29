@@ -105,7 +105,6 @@ su - postgres -c "psql -tc \"SELECT 1 FROM pg_database WHERE datname='flixer'\" 
 
 cat <<EOF >/etc/flixer/flixer.env
 NODE_ENV=production
-PORT=8081
 DATA_PATH=$DATA_PATH
 STREAM_MEDIA_ROOT=$MEDIA_PATH
 DATABASE_URL=postgres://flixer:flixer@127.0.0.1:5432/flixer
