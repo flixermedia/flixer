@@ -22,7 +22,8 @@ $STD apt-get install -y \
   openssl \
   postgresql \
   redis-server \
-  nginx
+  nginx \
+  sudo
 msg_ok "Installed Dependencies"
 
 msg_info "Installing Meilisearch"
@@ -124,8 +125,14 @@ UPDATER_MODE=systemd
 FLIXER_AI_URL=http://127.0.0.1:8094
 WEB_INTERNAL_URL=http://127.0.0.1
 FLIXER_URL=http://127.0.0.1:8081
+SMB_MOUNT_SUDO=true
 EOF
 chmod 0640 /etc/flixer/flixer.env
+
+if [ -d /etc/sudoers.d ]; then
+  printf 'Defaults:flixer env_keep += "PASSWD"\nflixer ALL=(root) NOPASSWD: /bin/mount, /usr/bin/mount, /bin/umount, /usr/bin/umount\n' >/etc/sudoers.d/flixer-mounts
+  chmod 0440 /etc/sudoers.d/flixer-mounts
+fi
 
 cp /usr/share/flixer/nginx/flixer.conf /etc/nginx/sites-available/flixer.conf
 ln -sf /etc/nginx/sites-available/flixer.conf /etc/nginx/sites-enabled/flixer.conf
