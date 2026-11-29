@@ -64,7 +64,7 @@ export interface UpdateStatus {
 	lastCheckedAt: string | null;
 	canApply: boolean;
 	updaterReachable: boolean;
-	updaterMode: "compose" | "development" | null;
+	updaterMode: "compose" | "systemd" | "development" | null;
 	run: UpdateRun | null;
 	backups: Array<{ name: string; sizeBytes: number; createdAt: string }>;
 }
@@ -191,7 +191,7 @@ export class UpdateService {
 	}
 
 	/** The latest run as the updater reports it, or null when the updater is not configured or not reachable. */
-	private async updaterStatus(): Promise<{ run: UpdateRun | null; mode: "compose" | "development" } | null> {
+	private async updaterStatus(): Promise<{ run: UpdateRun | null; mode: "compose" | "systemd" | "development" } | null> {
 		if (!this.updater.token()) {
 			return null;
 		}
@@ -202,7 +202,8 @@ export class UpdateService {
 			}
 			const body = (await response.json()) as { mode?: string; state?: { run?: (UpdateRun & { kind?: string }) | null } };
 			const run = body.state?.run ?? null;
-			return { run: run && (run.kind === undefined || run.kind === "update") ? run : null, mode: body.mode === "development" ? "development" : "compose" };
+			const mode = body.mode === "development" ? "development" : body.mode === "systemd" ? "systemd" : "compose";
+			return { run: run && (run.kind === undefined || run.kind === "update") ? run : null, mode };
 		} catch {
 			return null;
 		}

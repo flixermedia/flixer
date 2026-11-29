@@ -65,6 +65,38 @@ See [get.flixer.dev](https://get.flixer.dev) for current options. Windows
 install paths are Linux paths inside WSL; Windows drives are available through
 paths such as `/mnt/c/Media` when WSL and Docker can access them.
 
+### Baremetal (Debian / Ubuntu)
+
+Docker remains the default installation method. For native Debian 12/13 or
+Ubuntu 22.04/24.04 hosts (`amd64` / `arm64`) using `systemd` and `.deb` packages
+from `apt.flixer.dev`:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/flixermedia/flixer/main/deploy/baremetal/install.sh | sudo bash
+```
+
+Pass `--with-ai` to include the optional `flixer-ai` package, or `--update` to
+upgrade all Flixer packages via `apt`.
+
+### Proxmox VE / Incus LXC
+
+To create a Debian 13 LXC container on a Proxmox VE or Incus host using the
+[community-scripts](https://community-scripts.org) framework (`deploy/proxmox/ct/flixer.sh`):
+
+```bash
+bash -c "$(curl -fsSL https://raw.githubusercontent.com/flixermedia/flixer/main/deploy/proxmox/ct/flixer.sh)"
+```
+
+To expose host media folders inside an unprivileged LXC container, bind-mount
+them from the Proxmox host:
+
+```bash
+pct set <CTID> -mp0 /mnt/media,mp=/media,ro=1
+```
+
+Both **Admin > Updates** in the web dashboard and the `update` command inside
+the container update all Flixer `.deb` packages cleanly.
+
 ### Finish setup
 
 1. Open the address printed by the installer (default `http://localhost:8080`).

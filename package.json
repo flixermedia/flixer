@@ -18,7 +18,7 @@
 		"test:lint": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.spec.json && node scripts/check-raw-sql.mjs && npm run format:check",
 		"test:unit": "vitest run",
 		"test:coverage": "vitest run --coverage",
-		"test:node": "node --test deploy/docker/installer.test.mjs deploy/coder/stack-logs.test.mjs deploy/proxy/nginx-config-init.test.mjs && npm test --prefix packages/flixer-api-client",
+		"test:node": "node --test deploy/docker/installer.test.mjs deploy/baremetal/installer.test.mjs deploy/coder/stack-logs.test.mjs deploy/proxy/nginx-config-init.test.mjs && npm test --prefix packages/flixer-api-client",
 		"test": "npm run test:lint && npm run test:coverage && npm run test:node"
 	},
 	"dependencies": {

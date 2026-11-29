@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+
+# Copyright (c) 2021-2026 community-scripts ORG
+# Author: Flixer Media
+# License: MIT | https://github.com/community-scripts/ProxmoxVE/raw/main/LICENSE
+# Source: https://github.com/flixermedia/flixer
+
+source /dev/stdin <<<"$FUNCTIONS_FILE_PATH"
+color
+verb_ip6
+catch_errors
+setting_up_container
+network_check
+update_os
+
+msg_info "Installing Dependencies"
+$STD apt-get install -y \
+  ca-certificates \
+  curl \
+  gnupg \
+  lsb-release \
+  openssl \
+  postgresql \
+  redis-server \
+  nginx
+msg_ok "Installed Dependencies"
+
+msg_info "Installing Meilisearch"
+MEILI_VER="v1.12.8"
+ARCH="$(dpkg --print-architecture)"
+case "$ARCH" in
+  amd64) MEILI_ARCH="amd64" ;;
+  arm64) MEILI_ARCH="aarch64" ;;
+  *) msg_error "Unsupported architecture: $ARCH"; exit 1 ;;
+esac
+curl -fsSL "https://github.com/meilisearch/meilisearch/releases/download/${MEILI_VER}/meilisearch-linux-${MEILI_ARCH}" -o /usr/local/bin/meilisearch
+chmod +x /usr/local/bin/meilisearch
+cat <<'EOF' >/etc/systemd/system/meilisearch.service
+[Unit]
+Description=Meilisearch
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'export MEILI_MASTER_KEY="$(cat /run/flixer-secrets/app-secret)"; exec /usr/local/bin/meilisearch --db-path /var/lib/flixer/meilisearch --env production --no-analytics'
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+msg_ok "Installed Meilisearch"
+
+msg_info "Configuring Flixer APT Repository"
+APT_URL="${FLIXER_APT_URL:-https://apt.flixer.dev}"
+curl -fsSL "${APT_URL}/flixer-archive-keyring.gpg" -o /usr/share/keyrings/flixer-archive-keyring.gpg
+chmod 0644 /usr/share/keyrings/flixer-archive-keyring.gpg
+echo "deb [arch=${ARCH} signed-by=/usr/share/keyrings/flixer-archive-keyring.gpg] ${APT_URL} stable main" >/etc/apt/sources.list.d/flixer.list
+$STD apt-get update
+msg_ok "Configured Flixer APT Repository"
+
+EXTRA_PKGS=()
+if [ "${FLIXER_WITH_AI:-false}" = "true" ]; then
+  EXTRA_PKGS+=(flixer-ai)
+fi
+
+msg_info "Installing Flixer Packages"
+$STD apt-get install -y flixer flixer-web flixer-streamer flixer-indexer flixer-logger flixer-updater "${EXTRA_PKGS[@]}"
+msg_ok "Installed Flixer Packages"
+
+msg_info "Configuring Flixer"
+DATA_PATH="/var/lib/flixer"
+MEDIA_PATH="/media"
+mkdir -p \
+  "$DATA_PATH/advertisements" "$DATA_PATH/avatars" "$DATA_PATH/config" \
+  "$DATA_PATH/cache/images" "$DATA_PATH/cache/people" "$DATA_PATH/cache/theme" \
+  "$DATA_PATH/cache/subtitles" "$DATA_PATH/cache/trickplay" "$DATA_PATH/cache/trailers" \
+  "$DATA_PATH/mounts" "$DATA_PATH/backups" "$DATA_PATH/plugins" \
+  "$DATA_PATH/mail" "$DATA_PATH/emails" "$DATA_PATH/app-logs" \
+  "$DATA_PATH/logs/logger" "$DATA_PATH/ai/models" "$DATA_PATH/nginx" \
+  "$DATA_PATH/updater-state" "$DATA_PATH/meilisearch" "$MEDIA_PATH" \
+  /etc/flixer /run/flixer-secrets /run/flixer-secrets/logger
+
+chown -R flixer:flixer "$DATA_PATH" /run/flixer-secrets
+openssl rand -hex 32 >/etc/flixer/app-secret
+chmod 0640 /etc/flixer/app-secret
+chown root:flixer /etc/flixer/app-secret
+cp /etc/flixer/app-secret /run/flixer-secrets/app-secret
+chown flixer:flixer /run/flixer-secrets/app-secret
+
+flixer-logger --init-cert --data-dir "$DATA_PATH"
+cp "$DATA_PATH/logs/logger/tls.crt" /run/flixer-secrets/logger-ca.crt
+chmod 0644 /run/flixer-secrets/logger-ca.crt
+
+su - postgres -c "psql -tc \"SELECT 1 FROM pg_roles WHERE rolname='flixer'\" | grep -q 1 || psql -c \"CREATE USER flixer WITH PASSWORD 'flixer';\""
+su - postgres -c "psql -tc \"SELECT 1 FROM pg_database WHERE datname='flixer'\" | grep -q 1 || psql -c \"CREATE DATABASE flixer OWNER flixer;\""
+
+cat <<EOF >/etc/flixer/flixer.env
+NODE_ENV=production
+PORT=8081
+DATA_PATH=$DATA_PATH
+STREAM_MEDIA_ROOT=$MEDIA_PATH
+DATABASE_URL=postgres://flixer:flixer@127.0.0.1:5432/flixer
+REDIS_URL=redis://127.0.0.1:6379
+MEILISEARCH_URL=http://127.0.0.1:7700
+APP_SECRET_FILE=/run/flixer-secrets/app-secret
+FLIXER_LOGGER_CONTROL_SOCKET=/run/flixer-secrets/logger-control.sock
+FLIXER_LOGGER_LOCAL_OWNER_FILE=/run/flixer-secrets/logger/owner
+FLIXER_LOGGER_LOCAL_ENDPOINT=https://127.0.0.1:8098
+FLIXER_LOGGER_CA_FILE=/run/flixer-secrets/logger-ca.crt
+NODE_EXTRA_CA_CERTS=/run/flixer-secrets/logger-ca.crt
+STREAMER_INTERNAL_URL=http://127.0.0.1:8091
+INDEXER_URL=http://127.0.0.1:8092
+UPDATER_URL=http://127.0.0.1:8093
+UPDATER_MODE=systemd
+FLIXER_AI_URL=http://127.0.0.1:8094
+WEB_INTERNAL_URL=http://127.0.0.1
+FLIXER_URL=http://127.0.0.1:8081
+EOF
+chmod 0640 /etc/flixer/flixer.env
+
+cp /usr/share/flixer/nginx/flixer.conf /etc/nginx/sites-available/flixer.conf
+ln -sf /etc/nginx/sites-available/flixer.conf /etc/nginx/sites-enabled/flixer.conf
+rm -f /etc/nginx/sites-enabled/default
+nginx -t
+systemctl reload nginx
+
+systemctl daemon-reload
+systemctl enable -q --now meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater
+if [ "${FLIXER_WITH_AI:-false}" = "true" ]; then
+  systemctl enable -q --now flixer-ai
+fi
+msg_ok "Configured Flixer"
+
+motd_ssh
+customize
+
+msg_info "Cleaning up"
+$STD apt-get -y autoremove
+$STD apt-get -y autoclean
+msg_ok "Cleaned"

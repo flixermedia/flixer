@@ -109,6 +109,8 @@ describe("update versions", () => {
 			const service = new UpdateService({ getRepository: () => repository } as never, {} as never, updater as never);
 			expect(await service.status()).toMatchObject({ updaterReachable: true, updaterMode: "development", canApply: false });
 			await expect(service.apply()).rejects.toThrow("Native development checkouts");
+			updater.call.mockImplementation(async () => new Response(JSON.stringify({ mode: "systemd", state: { run: null } })));
+			expect(await service.status()).toMatchObject({ updaterReachable: true, updaterMode: "systemd", canApply: true });
 			updater.call.mockImplementation(async () => new Response(JSON.stringify({ state: { run: null } })));
 			expect(await service.status()).toMatchObject({ updaterReachable: true, updaterMode: "compose", canApply: true });
 		});

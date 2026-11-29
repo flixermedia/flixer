@@ -15,6 +15,9 @@ permissions:
 jobs:
     release:
         runs-on: ubuntu-latest
+        outputs:
+            release: ${{ steps.version.outputs.release }}
+            package_version: ${{ steps.version.outputs.package_version }}
         steps:
             - name: Check out source
               uses: actions/checkout@v4
@@ -117,3 +120,40 @@ jobs:
                     -H "Accept: application/vnd.github+json" \
                     https://api.github.com/repos/flixermedia/flixer-invites/dispatches \
                     -d '{"event_type":"upstream-release"}'
+
+    deb:
+        needs: release
+        if: needs.release.outputs.release == 'true' || github.event_name == 'workflow_dispatch'
+        strategy:
+            matrix:
+                include:
+                    - runner: ubuntu-24.04
+                      arch: amd64
+                    - runner: ubuntu-24.04-arm
+                      arch: arm64
+        runs-on: ${{ matrix.runner }}
+        steps:
+            - uses: actions/checkout@v4
+            - uses: actions/setup-node@v4
+              with:
+                  node-version: "26.12.0"
+            - run: npm ci --no-audit --no-fund && npm run build && npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+            - run: ./deploy/packaging/deb/build-deb.sh "${{ needs.release.outputs.package_version }}" "${{ matrix.arch }}" dist-deb
+            - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2.6.2
+              with:
+                  tag_name: v${{ needs.release.outputs.package_version }}
+                  files: dist-deb/*.deb
+
+    publish-apt:
+        needs: [release, deb]
+        if: (needs.release.outputs.release == 'true' || github.event_name == 'workflow_dispatch') && env.APT_DISPATCH_TOKEN != ''
+        runs-on: ubuntu-latest
+        env:
+            APT_DISPATCH_TOKEN: ${{ secrets.APT_DISPATCH_TOKEN }}
+        steps:
+            - run: |
+                  curl -fsS -X POST \
+                    -H "Authorization: Bearer $APT_DISPATCH_TOKEN" \
+                    -H "Accept: application/vnd.github+json" \
+                    "https://api.github.com/repos/${{ vars.APT_REPO || 'flixermedia/flixer-apt' }}/dispatches" \
+                    -d '{"event_type":"publish-deb","client_payload":{"repo":"${{ github.repository }}","tag":"v${{ needs.release.outputs.package_version }}"}}'

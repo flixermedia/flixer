@@ -1,0 +1,96 @@
+# GitHub Actions workflow for the flixermedia/apt repository (GitHub Pages at apt.flixer.dev).
+# Required repository secrets in flixermedia/apt:
+#   APT_GPG_PRIVATE_KEY  - ASCII-armored GPG private key for signing Release / InRelease
+#   APT_GPG_PASSPHRASE   - Passphrase for the GPG key (empty if none)
+name: Publish APT Repository
+
+on:
+    repository_dispatch:
+        types: [publish-deb]
+    workflow_dispatch:
+        inputs:
+            source_repo:
+                description: "Source repository (e.g. flixermedia/flixer)"
+                required: true
+            tag:
+                description: "Release tag (e.g. v1.13.21)"
+                required: true
+
+permissions:
+    contents: write
+    pages: write
+    id-token: write
+
+concurrency:
+    group: apt-publish
+    cancel-in-progress: false
+
+jobs:
+    publish:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v4
+              with:
+                  fetch-depth: 0
+
+            - name: Install apt tooling
+              run: |
+                  sudo apt-get update -qq
+                  sudo apt-get install -y dpkg-dev gnupg
+
+            - name: Import GPG signing key
+              env:
+                  GPG_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+              run: |
+                  printf '%s\n' "$GPG_KEY" | gpg --batch --import
+
+            - name: Download .deb assets from release
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+                  SRC_REPO: ${{ github.event.client_payload.repo || inputs.source_repo }}
+                  SRC_TAG: ${{ github.event.client_payload.tag || inputs.tag }}
+              run: |
+                  mkdir -p incoming
+                  gh release download "$SRC_TAG" --repo "$SRC_REPO" --pattern '*.deb' --dir incoming
+
+            - name: Update pool and regenerate APT metadata
+              env:
+                  GPG_PASS: ${{ secrets.APT_GPG_PASSPHRASE }}
+              run: |
+                  mkdir -p repo/pool/main repo/dists/stable/main/binary-amd64 repo/dists/stable/main/binary-arm64
+                  cp incoming/*.deb repo/pool/main/
+                  (
+                    cd repo
+                    dpkg-scanpackages --multiversion --arch amd64 pool/main > dists/stable/main/binary-amd64/Packages
+                    gzip -kf dists/stable/main/binary-amd64/Packages
+                    dpkg-scanpackages --multiversion --arch arm64 pool/main > dists/stable/main/binary-arm64/Packages
+                    gzip -kf dists/stable/main/binary-arm64/Packages
+                    apt-ftparchive \
+                      -o APT::FTPArchive::Release::Origin="Flixer Media" \
+                      -o APT::FTPArchive::Release::Label="Flixer APT" \
+                      -o APT::FTPArchive::Release::Suite="stable" \
+                      -o APT::FTPArchive::Release::Codename="stable" \
+                      -o APT::FTPArchive::Release::Architectures="amd64 arm64" \
+                      -o APT::FTPArchive::Release::Components="main" \
+                      release dists/stable > dists/stable/Release
+                    gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASS" \
+                      -abs -o dists/stable/Release.gpg dists/stable/Release
+                    gpg --batch --yes --pinentry-mode loopback --passphrase "$GPG_PASS" \
+                      --clearsign -o dists/stable/InRelease dists/stable/Release
+                    gpg --export > flixer-archive-keyring.gpg
+                  )
+                  echo "apt.flixer.dev" > repo/CNAME
+
+            - name: Commit updated pool to repo
+              run: |
+                  git config user.name "flixer-bot"
+                  git config user.email "bot@flixer.dev"
+                  git add repo/pool
+                  git diff --cached --quiet || git commit -m "Publish deb packages"
+                  git push
+
+            - uses: actions/configure-pages@v5
+            - uses: actions/upload-pages-artifact@v3
+              with:
+                  path: repo
+            - uses: actions/deploy-pages@v4
