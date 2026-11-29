@@ -221,7 +221,7 @@ EOF
 fi
 
 if [ -d /etc/sudoers.d ] && ! $DRY_RUN; then
-    printf 'flixer ALL=(root) NOPASSWD: /bin/mount, /usr/bin/mount, /bin/umount, /usr/bin/umount\n' \
+    printf 'Defaults:flixer env_keep += "PASSWD"\nflixer ALL=(root) NOPASSWD: /bin/mount, /usr/bin/mount, /bin/umount, /usr/bin/umount\n' \
         | as_root tee /etc/sudoers.d/flixer-mounts >/dev/null
     as_root chmod 0440 /etc/sudoers.d/flixer-mounts
 fi

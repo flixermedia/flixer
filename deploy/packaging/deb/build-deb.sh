@@ -107,7 +107,7 @@ if ! getent passwd flixer >/dev/null 2>&1; then
 fi
 systemd-tmpfiles --create /usr/lib/tmpfiles.d/flixer.conf || true
 if [ -d /etc/sudoers.d ]; then
-    printf 'flixer ALL=(root) NOPASSWD: /bin/mount, /usr/bin/mount, /bin/umount, /usr/bin/umount\n' > /etc/sudoers.d/flixer-mounts
+    printf 'Defaults:flixer env_keep += "PASSWD"\nflixer ALL=(root) NOPASSWD: /bin/mount, /usr/bin/mount, /bin/umount, /usr/bin/umount\n' > /etc/sudoers.d/flixer-mounts
     chmod 0440 /etc/sudoers.d/flixer-mounts
 fi
 systemctl daemon-reload || true
