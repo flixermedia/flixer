@@ -273,7 +273,11 @@ fi
 
 if $START; then
     info "Enabling and starting Flixer systemd services"
-    SERVICES=(redis-server flixer-secrets meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater)
+    SERVICES=(redis-server)
+    if [ -f /lib/systemd/system/flixer-secrets.service ]; then
+        SERVICES+=(flixer-secrets)
+    fi
+    SERVICES+=(meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater)
     if $WITH_AI; then
         SERVICES+=(flixer-ai)
     fi
