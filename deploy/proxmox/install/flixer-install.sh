@@ -133,6 +133,9 @@ rm -f /etc/nginx/sites-enabled/default
 nginx -t
 systemctl reload nginx
 
+mkdir -p /etc/systemd/system/flixer-api.service.d
+printf '[Service]\nEnvironment=PORT=8081\n' >/etc/systemd/system/flixer-api.service.d/port.conf
+
 systemctl daemon-reload
 systemctl enable -q --now flixer-secrets meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater
 if [ "${FLIXER_WITH_AI:-false}" = "true" ]; then

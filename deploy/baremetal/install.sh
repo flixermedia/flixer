@@ -273,6 +273,10 @@ EOF
 fi
 
 if $START; then
+    if ! $DRY_RUN; then
+        as_root mkdir -p /etc/systemd/system/flixer-api.service.d
+        printf '[Service]\nEnvironment=PORT=8081\n' | as_root tee /etc/systemd/system/flixer-api.service.d/port.conf >/dev/null
+    fi
     info "Enabling and starting Flixer systemd services"
     SERVICES=(redis-server)
     if [ -f /lib/systemd/system/flixer-secrets.service ]; then
