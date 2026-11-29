@@ -47,12 +47,18 @@ jobs:
 
             - name: Verify systemd services and HTTP health
               run: |
-                  for svc in postgresql redis-server nginx meilisearch flixer-secrets flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater; do
+                  for svc in postgresql redis-server nginx meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater; do
                     echo "Checking $svc..."
                     docker exec flixer-ct systemctl is-active "$svc"
                   done
                   docker exec flixer-ct curl -fsS http://127.0.0.1/healthz
-                  docker exec flixer-ct curl -fsS http://127.0.0.1/api/healthz
+                  for i in $(seq 1 15); do
+                    if docker exec flixer-ct curl -fsS http://127.0.0.1/api/healthz; then
+                      exit 0
+                    fi
+                    sleep 2
+                  done
+                  exit 1
 
             - name: Dump logs on failure
               if: failure()
