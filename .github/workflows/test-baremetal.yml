@@ -65,8 +65,9 @@ jobs:
                     fi
                   done
                   docker exec flixer-ct curl -fsS http://127.0.0.1/healthz
+                  docker exec flixer-ct curl -fsS http://127.0.0.1/version.json
                   for i in $(seq 1 15); do
-                    if docker exec flixer-ct curl -fsS http://127.0.0.1/api/healthz; then
+                    if docker exec flixer-ct curl -fsS http://127.0.0.1:8081/healthz; then
                       exit 0
                     fi
                     sleep 2
