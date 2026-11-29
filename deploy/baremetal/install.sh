@@ -132,7 +132,7 @@ as_root mkdir -p \
     "$DATA_PATH/mounts" "$DATA_PATH/backups" "$DATA_PATH/plugins" \
     "$DATA_PATH/mail" "$DATA_PATH/emails" "$DATA_PATH/app-logs" \
     "$DATA_PATH/logs/logger" "$DATA_PATH/ai/models" "$DATA_PATH/nginx" \
-    "$DATA_PATH/updater-state" "$MEDIA_PATH" /etc/flixer /run/flixer-secrets /run/flixer-secrets/logger
+    "$DATA_PATH/updater-state" "$DATA_PATH/meilisearch" "$MEDIA_PATH" /etc/flixer /run/flixer-secrets /run/flixer-secrets/logger
 
 if id flixer >/dev/null 2>&1; then
     as_root chown -R flixer:flixer "$DATA_PATH" /run/flixer-secrets
@@ -219,9 +219,43 @@ else
     run nginx -t
 fi
 
+info "Installing Meilisearch"
+MEILI_VER="v1.12.8"
+MEILI_ARCH="amd64"
+if [ "$DEB_ARCH" = "arm64" ]; then
+    MEILI_ARCH="aarch64"
+fi
+if [ ! -x /usr/local/bin/meilisearch ]; then
+    if ! $DRY_RUN; then
+        tmp_meili="$(mktemp)"
+        curl -fsSL "https://github.com/meilisearch/meilisearch/releases/download/${MEILI_VER}/meilisearch-linux-${MEILI_ARCH}" -o "$tmp_meili"
+        as_root mv "$tmp_meili" /usr/local/bin/meilisearch
+        as_root chmod 0755 /usr/local/bin/meilisearch
+    else
+        run curl -fsSL "https://github.com/meilisearch/meilisearch/releases/download/${MEILI_VER}/meilisearch-linux-${MEILI_ARCH}" -o /usr/local/bin/meilisearch
+    fi
+fi
+if ! $DRY_RUN; then
+    cat <<EOF | as_root tee /etc/systemd/system/meilisearch.service >/dev/null
+[Unit]
+Description=Meilisearch
+After=network.target flixer-secrets.service
+Wants=flixer-secrets.service
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'export MEILI_MASTER_KEY="\$(cat /run/flixer-secrets/app-secret)"; exec /usr/local/bin/meilisearch --db-path $DATA_PATH/meilisearch --env production --no-analytics'
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+fi
+
 if $START; then
     info "Enabling and starting Flixer systemd services"
-    SERVICES=(flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater)
+    SERVICES=(flixer-secrets meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater)
     if $WITH_AI; then
         SERVICES+=(flixer-ai)
     fi
@@ -229,5 +263,5 @@ if $START; then
     as_root systemctl enable --now "${SERVICES[@]}"
     ok "Flixer is running on http://localhost:${HTTP_PORT}"
 else
-    ok "Flixer installed (--no-start); start services with: systemctl start flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater"
+    ok "Flixer installed (--no-start); start services with: systemctl start flixer-secrets meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater"
 fi

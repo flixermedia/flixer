@@ -48,11 +48,26 @@ d /run/flixer-secrets 0755 flixer flixer -
 d /run/flixer-secrets/logger 0700 flixer flixer -
 EOF
 
+cat <<'EOF' >"$PKG_DIR/lib/systemd/system/flixer-secrets.service"
+[Unit]
+Description=Populate Flixer runtime secrets in /run/flixer-secrets
+After=systemd-tmpfiles-setup.service
+Before=flixer-logger.service flixer-api.service flixer-streamer.service flixer-indexer.service flixer-updater.service meilisearch.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'mkdir -p /run/flixer-secrets/logger && chown -R flixer:flixer /run/flixer-secrets && if [ -s /etc/flixer/app-secret ]; then cp /etc/flixer/app-secret /run/flixer-secrets/app-secret && chown flixer:flixer /run/flixer-secrets/app-secret && chmod 0640 /run/flixer-secrets/app-secret; fi && if [ -s /var/lib/flixer/logs/logger/tls.crt ]; then cp /var/lib/flixer/logs/logger/tls.crt /run/flixer-secrets/logger-ca.crt && chmod 0644 /run/flixer-secrets/logger-ca.crt; fi'
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
 cat <<'EOF' >"$PKG_DIR/lib/systemd/system/flixer-api.service"
 [Unit]
 Description=Flixer Media Server API
-After=network.target postgresql.service redis-server.service flixer-logger.service
-Wants=postgresql.service redis-server.service flixer-logger.service
+After=network.target postgresql.service redis-server.service flixer-secrets.service flixer-logger.service
+Wants=postgresql.service redis-server.service flixer-secrets.service flixer-logger.service
 
 [Service]
 Type=simple
@@ -60,7 +75,6 @@ User=flixer
 Group=flixer
 WorkingDirectory=/opt/flixer/api
 EnvironmentFile=-/etc/flixer/flixer.env
-ExecStartPre=/bin/sh -c 'if [ -s /etc/flixer/app-secret ] && [ ! -s /run/flixer-secrets/app-secret ]; then cp /etc/flixer/app-secret /run/flixer-secrets/app-secret && chmod 0640 /run/flixer-secrets/app-secret; fi'
 ExecStart=/opt/flixer/node/bin/node /opt/flixer/api/dist/index.js
 Restart=always
 RestartSec=3

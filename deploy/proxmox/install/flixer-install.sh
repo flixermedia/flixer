@@ -126,7 +126,7 @@ nginx -t
 systemctl reload nginx
 
 systemctl daemon-reload
-systemctl enable -q --now meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater
+systemctl enable -q --now flixer-secrets meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater
 if [ "${FLIXER_WITH_AI:-false}" = "true" ]; then
   systemctl enable -q --now flixer-ai
 fi
