@@ -214,9 +214,16 @@ UPDATER_MODE=systemd
 FLIXER_AI_URL=http://127.0.0.1:8094
 WEB_INTERNAL_URL=http://127.0.0.1:$HTTP_PORT
 FLIXER_URL=http://127.0.0.1:8081
+SMB_MOUNT_SUDO=true
 EOF
         as_root chmod 0640 /etc/flixer/flixer.env
     fi
+fi
+
+if [ -d /etc/sudoers.d ] && ! $DRY_RUN; then
+    printf 'flixer ALL=(root) NOPASSWD: /bin/mount, /usr/bin/mount, /bin/umount, /usr/bin/umount\n' \
+        | as_root tee /etc/sudoers.d/flixer-mounts >/dev/null
+    as_root chmod 0440 /etc/sudoers.d/flixer-mounts
 fi
 
 info "Configuring Nginx"

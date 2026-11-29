@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises";
 import { createCipheriv, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -202,7 +203,11 @@ async function mountLinux(target: MountTarget, path: string): Promise<void> {
 		await run(command, args, secretsOf(target), env);
 	} catch (error: unknown) {
 		if (error instanceof MountError && process.getuid?.() !== 0) {
-			throw new MountError(`${error.message} Mounting a share from inside the container needs root or the SYS_ADMIN capability (Linux hosts only, with deploy/docker/docker-compose.smb.yml). On Docker Desktop (macOS/Windows) use docker-compose.smb-volume.yml instead, or mount the share yourself and list its folder in STREAM_MEDIA_ROOT.`);
+			const hint =
+				existsSync("/.dockerenv") && process.env.UPDATER_MODE !== "systemd"
+					? "Mounting a share from inside the container needs root or the SYS_ADMIN capability (Linux hosts only, with deploy/docker/docker-compose.smb.yml). On Docker Desktop (macOS/Windows) use docker-compose.smb-volume.yml instead, or mount the share yourself and list its folder in STREAM_MEDIA_ROOT."
+					: "Mounting SMB/NFS shares on Linux requires root or SMB_MOUNT_SUDO=true with passwordless sudo for mount/umount. In unprivileged Proxmox LXC containers, mount the share on the Proxmox host and bind-mount it into /media instead.";
+			throw new MountError(`${error.message} ${hint}`);
 		}
 		throw error;
 	}

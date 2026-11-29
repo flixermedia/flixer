@@ -106,6 +106,10 @@ if ! getent passwd flixer >/dev/null 2>&1; then
     useradd --system --gid flixer --home-dir /var/lib/flixer --shell /usr/sbin/nologin flixer
 fi
 systemd-tmpfiles --create /usr/lib/tmpfiles.d/flixer.conf || true
+if [ -d /etc/sudoers.d ]; then
+    printf 'flixer ALL=(root) NOPASSWD: /bin/mount, /usr/bin/mount, /bin/umount, /usr/bin/umount\n' > /etc/sudoers.d/flixer-mounts
+    chmod 0440 /etc/sudoers.d/flixer-mounts
+fi
 systemctl daemon-reload || true
 EOF
 chmod 0755 "$PKG_DIR/DEBIAN/postinst"
