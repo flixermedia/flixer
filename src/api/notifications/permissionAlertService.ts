@@ -27,6 +27,7 @@ export interface PermissionErrorContext {
 }
 
 function errorChain(error: unknown): unknown[] {
+
 	const chain: unknown[] = [];
 	const seen = new Set<unknown>();
 	let current: unknown = error;
@@ -37,10 +38,12 @@ function errorChain(error: unknown): unknown[] {
 		current = record.origin ?? record.cause;
 	}
 	return chain;
+
 }
 
 /** Returns true when an error or its cause/origin represents a filesystem permission failure. */
 export function isPermissionError(error: unknown): boolean {
+
 	if (!error) return false;
 	if (typeof error === "string") return PERMISSION_MESSAGE_PATTERN.test(error);
 	for (const entry of errorChain(error)) {
@@ -50,10 +53,12 @@ export function isPermissionError(error: unknown): boolean {
 		if (typeof record.message === "string" && PERMISSION_MESSAGE_PATTERN.test(record.message)) return true;
 	}
 	return false;
+
 }
 
 /** Extracts the affected filesystem path from an error when available. */
 export function extractPermissionPath(error: unknown): string | undefined {
+
 	for (const entry of errorChain(error)) {
 		const record = entry as { path?: unknown; message?: unknown };
 		if (typeof record.path === "string" && record.path.trim()) return record.path.trim();
@@ -63,6 +68,7 @@ export function extractPermissionPath(error: unknown): string | undefined {
 		}
 	}
 	return undefined;
+
 }
 
 /** Deduplicates filesystem permission errors and notifies active Flixer admins. */

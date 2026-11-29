@@ -54,6 +54,10 @@ export class UpdateAdminUserRequest {
 	@Property()
 	@Enum("inherit", "allow", "deny")
 	originalAccess?: OriginalAccess;
+
+	@Property()
+	@Enum("inherit", "allow", "deny")
+	downloadAccess?: OriginalAccess;
 }
 
 export class SetUserPasswordRequest {

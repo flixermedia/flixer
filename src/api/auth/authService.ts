@@ -43,10 +43,15 @@ interface RequestContextLike {
 }
 
 function readTrustedHeaderIp(request: NonNullable<RequestContextLike["request"]>): string {
+
 	const forwarded = request.get("x-forwarded-for");
-	const hops = typeof forwarded === "string" && forwarded.trim()
-		? forwarded.split(",").map((entry) => entry.trim()).filter(Boolean)
-		: [];
+	const hops =
+		typeof forwarded === "string" && forwarded.trim()
+			? forwarded
+					.split(",")
+					.map((entry) => entry.trim())
+					.filter(Boolean)
+			: [];
 	for (let i = hops.length - 1; i >= 0; i--) {
 		if (!isTrustedProxy(hops[i])) return hops[i];
 	}
@@ -58,6 +63,7 @@ function readTrustedHeaderIp(request: NonNullable<RequestContextLike["request"]>
 		}
 	}
 	return hops[0] || "";
+
 }
 
 /** Reads the caller's User-Agent and address from the current request, if there is one. */
@@ -71,11 +77,7 @@ function readClientInfo(): { userAgent: string | null; ipAddress: string | null 
 	const userAgent = request.get("user-agent");
 	const rawIp = request.raw?.ip || "";
 	const socketIp = request.raw?.socket?.remoteAddress || rawIp;
-	const resolvedIp = rawIp && !isTrustedProxy(rawIp)
-		? rawIp
-		: isTrustedProxy(socketIp)
-			? (readTrustedHeaderIp(request) || rawIp)
-			: rawIp;
+	const resolvedIp = rawIp && !isTrustedProxy(rawIp) ? rawIp : isTrustedProxy(socketIp) ? readTrustedHeaderIp(request) || rawIp : rawIp;
 
 	return {
 		userAgent: typeof userAgent === "string" && userAgent ? userAgent.slice(0, MAX_USER_AGENT_LENGTH) : null,

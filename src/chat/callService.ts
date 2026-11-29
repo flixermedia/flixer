@@ -99,9 +99,7 @@ export class CallService {
 			return { signals: [], cursor: after };
 		}
 		if (fresh.length !== list.length) this.signalQueue.set(userId, fresh);
-		const signals = fresh
-			.filter((item) => item.seq > after)
-			.map(({ type, conversationId, callId, from, payload, seq }) => ({ type, conversationId, callId, from, payload, seq }));
+		const signals = fresh.filter((item) => item.seq > after).map(({ type, conversationId, callId, from, payload, seq }) => ({ type, conversationId, callId, from, payload, seq }));
 		const cursor = signals.length > 0 ? signals[signals.length - 1]!.seq : after;
 		return { signals, cursor };
 	}
@@ -111,9 +109,7 @@ export class CallService {
 		if (!list?.length) return [];
 		this.signalQueue.delete(userId);
 		const now = Date.now();
-		return list
-			.filter((item) => now - item.at < 60_000)
-			.map(({ type, conversationId, callId, from, payload }) => ({ type, conversationId, callId, from, payload }));
+		return list.filter((item) => now - item.at < 60_000).map(({ type, conversationId, callId, from, payload }) => ({ type, conversationId, callId, from, payload }));
 	}
 
 	async isEnabled(): Promise<boolean> {

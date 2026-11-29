@@ -57,11 +57,7 @@ export class InvitesController {
 	}
 
 	@Post("/:code/plex/accept")
-	acceptPlex(
-		@PathParams("code") code: string,
-		@BodyParams() request: AcceptPlexInvitationRequest,
-		@HeaderParams("authorization") authorization?: string,
-	) {
+	acceptPlex(@PathParams("code") code: string, @BodyParams() request: AcceptPlexInvitationRequest, @HeaderParams("authorization") authorization?: string) {
 		return this.redemption.redeemWithPlex(this.parseCode(code), request.plexAuthTicket, authorization);
 	}
 

@@ -13,7 +13,7 @@ import { User } from "../../entities/user.entity.js";
 import type { PublicUser } from "../auth/authService.js";
 import { NotificationService } from "../notifications/notificationService.js";
 import { ArrError } from "./arrClient.js";
-import { type DiscoverSection, type ExternalMediaCard, type ExternalMediaDetail, normalizeTitle } from "./externalMetadata.js";
+import { type DiscoverSection, type ExternalCardType, type ExternalMediaCard, type ExternalMediaDetail, normalizeTitle } from "./externalMetadata.js";
 import { ExternalMetadataService } from "./externalMetadataService.js";
 import { type RequestAccess, remainingSeasons, resolveAccess } from "./requestAccess.js";
 import type { ApproveRequestBody, CreateMediaRequest, RequestUserLimitInput } from "./requestRequests.js";
@@ -180,19 +180,20 @@ export class MediaRequestsService {
 
 	async discover(user: PublicUser, section: DiscoverSection): Promise<ExternalMediaCard[]> {
 		const { settings } = await this.requireRequester(user);
-		const wanted = (card: ExternalMediaCard) => settings[card.type === "movie" ? "movies" : card.type];
+		const wanted = (card: ExternalMediaCard) => settings[card.type === "movie" || card.type === "collection" ? "movies" : card.type === "artist" ? "music" : card.type];
 		const cards = (await this.metadata.discover(section)).filter(wanted);
 		return this.annotate(cards, true);
 	}
 
 	/** Adds each card's request status and, when asked, drops the ones that are already in the library. */
 	private async annotate(cards: ExternalMediaCard[], dropLibrary: boolean): Promise<ExternalMediaCard[]> {
-		if (cards.length === 0) {
+		const requestable = cards.filter((card): card is ExternalMediaCard & { type: RequestMediaType } => card.type === "movie" || card.type === "tv" || card.type === "music");
+		if (requestable.length === 0) {
 			return cards;
 		}
-		const inLibrary = await this.libraryMatches(cards);
+		const inLibrary = await this.libraryMatches(requestable);
 		const requests = await this.dataSource.getRepository(MediaRequest).find({
-			where: cards.map((card) => ({ type: card.type, externalId: card.id })),
+			where: requestable.map((card) => ({ type: card.type, externalId: card.id })),
 			order: { createdAt: "DESC" },
 		});
 		const latest = new Map<string, MediaRequest>();
@@ -203,8 +204,12 @@ export class MediaRequestsService {
 			}
 		}
 		return cards
-			.filter((card) => !(dropLibrary && inLibrary.has(cardKey(card.type, card.id))))
+			.filter((card) => {
+				if (card.type === "artist" || card.type === "collection") return true;
+				return !(dropLibrary && inLibrary.has(cardKey(card.type, card.id)));
+			})
 			.map((card) => {
+				if (card.type === "artist" || card.type === "collection") return card;
 				const request = latest.get(cardKey(card.type, card.id));
 				const available = inLibrary.has(cardKey(card.type, card.id));
 				return {
@@ -216,7 +221,7 @@ export class MediaRequestsService {
 	}
 
 	/** Maps `type:id` to the library item that already holds a title, matched by provider id or else by title and year. */
-	private async libraryMatches(cards: Array<Pick<ExternalMediaCard, "type" | "id" | "title" | "year" | "source">>): Promise<Map<string, string>> {
+	private async libraryMatches(cards: Array<{ type: RequestMediaType; id: string; title: string; year: number | null; source: ExternalMediaCard["source"] }>): Promise<Map<string, string>> {
 		const matches = new Map<string, string>();
 		const repository = this.dataSource.getRepository(MediaItem);
 		const libraryType = (type: RequestMediaType) => (type === "movie" ? "movie" : type === "tv" ? "series" : "album");
@@ -260,14 +265,24 @@ export class MediaRequestsService {
 		return matches;
 	}
 
-	async details(user: PublicUser, type: RequestMediaType, id: string): Promise<ExternalMediaDetail & { requests: MediaRequestView[]; libraryItemId: string | null }> {
+	async details(user: PublicUser, type: ExternalCardType, id: string): Promise<ExternalMediaDetail & { requests: MediaRequestView[]; libraryItemId: string | null }> {
 		const { settings } = await this.requireRequester(user);
-		if (!settings[type === "movie" ? "movies" : type]) {
+		const settingKey = type === "movie" || type === "collection" ? "movies" : type === "artist" ? "music" : type;
+		if (!settings[settingKey]) {
 			throw new NotFound("This kind of request is not available.");
 		}
 		const detail = await this.metadata.details(type, id);
+		if (type === "artist" || type === "collection") {
+			const items = await this.annotate(detail.items ?? [], false);
+			return {
+				...detail,
+				items,
+				libraryItemId: null,
+				requests: [],
+			};
+		}
 		const [annotated] = await this.annotate([detail], false);
-		const libraryItemId = (await this.libraryMatches([detail])).get(cardKey(type, id)) ?? null;
+		const libraryItemId = (await this.libraryMatches([{ ...detail, type }])).get(cardKey(type, id)) ?? null;
 		const requests = await this.dataSource.getRepository(MediaRequest).find({ where: { type, externalId: id }, order: { createdAt: "DESC" } });
 		const views = await this.toViews(requests);
 		const seasons = detail.seasons?.map((season) => {

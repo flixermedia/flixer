@@ -228,7 +228,11 @@ describe("ChatSocketServer", () => {
 		expect(alice.received).toEqual([{ type: "ready", presence: {} }]);
 		finishCheck();
 		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect(alice.received).toEqual([{ type: "ready", presence: {} }, { type: "changed", conversationId: "first" }, { type: "changed", conversationId: "second" }]);
+		expect(alice.received).toEqual([
+			{ type: "ready", presence: {} },
+			{ type: "changed", conversationId: "first" },
+			{ type: "changed", conversationId: "second" },
+		]);
 		alice.ws.close();
 	});
 

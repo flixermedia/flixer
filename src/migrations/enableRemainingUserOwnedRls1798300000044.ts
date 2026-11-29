@@ -1,34 +1,12 @@
 import type { MigrationInterface, QueryRunner } from "typeorm";
 
-const STRICT_USER_TABLES = [
-	"ai_recommendation_caches",
-	"passkey_credentials",
-	"external_identities",
-	"viewing_sessions",
-	"listening_events",
-	"advertisement_views",
-	"chat_mls_devices",
-	"chat_mls_history_backups",
-] as const;
+const STRICT_USER_TABLES = ["ai_recommendation_caches", "passkey_credentials", "external_identities", "viewing_sessions", "listening_events", "advertisement_views", "chat_mls_devices", "chat_mls_history_backups"] as const;
 
-const USER_OR_ADMIN_TABLES = [
-	"api_keys",
-	"notifications",
-	"user_sessions",
-	"user_access_policies",
-	"request_user_limits",
-	"media_requests",
-	"issue_reports",
-	"payment_customers",
-	"payment_methods",
-	"payment_signups",
-	"payment_subscriptions",
-	"payment_orders",
-	"payment_entitlements",
-] as const;
+const USER_OR_ADMIN_TABLES = ["api_keys", "notifications", "user_sessions", "user_access_policies", "request_user_limits", "media_requests", "issue_reports", "payment_customers", "payment_methods", "payment_signups", "payment_subscriptions", "payment_orders", "payment_entitlements"] as const;
 
 /** Enables RLS on all remaining strictly user-owned and user-or-admin tables. */
 export class EnableRemainingUserOwnedRls1798300000044 implements MigrationInterface {
+
 	name = "EnableRemainingUserOwnedRls1798300000044";
 
 	async up(queryRunner: QueryRunner): Promise<void> {

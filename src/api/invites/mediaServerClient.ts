@@ -1100,35 +1100,20 @@ export async function deleteExternalAccount(type: InviteServerType, url: string,
 }
 
 /** Pushes a Flixer profile image to an existing Jellyfin/Emby account. Best-effort; throws MediaServerError on failure. */
-export async function uploadExternalUserAvatar(
-	type: InviteServerType,
-	url: string,
-	apiKey: string | null,
-	externalUserId: string,
-	imageBuffer: Buffer,
-	contentType: string,
-): Promise<void> {
+export async function uploadExternalUserAvatar(type: InviteServerType, url: string, apiKey: string | null, externalUserId: string, imageBuffer: Buffer, contentType: string): Promise<void> {
+
 	if ((type !== "jellyfin" && type !== "emby") || !apiKey) return;
 	const headers = {
 		"Content-Type": contentType,
 		...jellyfinAuthHeaders(apiKey),
 	};
-	await request(
-		`${normalizeUrl(url)}/Users/${encodeURIComponent(externalUserId)}/Images/Primary`,
-		{ method: "POST", headers, body: imageBuffer.toString("base64") },
-		"Could not upload the profile image to the media server",
-	);
+	await request(`${normalizeUrl(url)}/Users/${encodeURIComponent(externalUserId)}/Images/Primary`, { method: "POST", headers, body: imageBuffer.toString("base64") }, "Could not upload the profile image to the media server");
+
 }
 
 /** Merges additional library access onto an existing Jellyfin/Emby user policy. */
-export async function grantExternalLibraryAccess(
-	type: InviteServerType,
-	url: string,
-	apiKey: string | null,
-	externalUserId: string,
-	libraryIds: string[],
-	allowDownloads: boolean,
-): Promise<void> {
+export async function grantExternalLibraryAccess(type: InviteServerType, url: string, apiKey: string | null, externalUserId: string, libraryIds: string[], allowDownloads: boolean): Promise<void> {
+
 	if ((type !== "jellyfin" && type !== "emby") || !apiKey) return;
 	const headers = { "Content-Type": "application/json", ...jellyfinAuthHeaders(apiKey) };
 	const existing = await request(`${normalizeUrl(url)}/Users/${encodeURIComponent(externalUserId)}`, { headers: jellyfinAuthHeaders(apiKey) }, "Could not load the media server account");
@@ -1145,11 +1130,8 @@ export async function grantExternalLibraryAccess(
 		EnabledFolders: nextFolders,
 		EnableContentDownloading: Boolean(current.EnableContentDownloading) || allowDownloads,
 	};
-	await request(
-		`${normalizeUrl(url)}/Users/${encodeURIComponent(externalUserId)}/Policy`,
-		{ method: "POST", headers, body: JSON.stringify(policy) },
-		"Could not update library access on the media server",
-	);
+	await request(`${normalizeUrl(url)}/Users/${encodeURIComponent(externalUserId)}/Policy`, { method: "POST", headers, body: JSON.stringify(policy) }, "Could not update library access on the media server");
+
 }
 
 /** Lists existing accounts/shares on the media server for deletion sync. Returns null for "other" servers. */

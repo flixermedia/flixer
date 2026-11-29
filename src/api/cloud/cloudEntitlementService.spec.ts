@@ -5,13 +5,10 @@ import { Setting } from "../../entities/setting.entity.js";
 import { CloudEntitlementService } from "./cloudEntitlementService.js";
 import { verifyEntitlementsToken } from "./cloudSecrets.js";
 
-const TEST_PRIVATE_KEY_PEM = [
-	"-----BEGIN PRIVATE KEY-----",
-	"MC4CAQAwBQYDK2VwBCIEIPwb/vQicFxYnvRm8Ij+h7MtRDbsMyKF6HGz/QDN5Ps6",
-	"-----END PRIVATE KEY-----",
-].join("\n");
+const TEST_PRIVATE_KEY_PEM = ["-----BEGIN PRIVATE KEY-----", "MC4CAQAwBQYDK2VwBCIEIPwb/vQicFxYnvRm8Ij+h7MtRDbsMyKF6HGz/QDN5Ps6", "-----END PRIVATE KEY-----"].join("\n");
 
 function signTestEntitlements(overrides: Record<string, unknown> = {}, privateKeyPem = TEST_PRIVATE_KEY_PEM): string {
+
 	const nowSeconds = Math.floor(Date.now() / 1000);
 	const payload = {
 		iss: "https://flixer.dev",
@@ -31,9 +28,11 @@ function signTestEntitlements(overrides: Record<string, unknown> = {}, privateKe
 	const signingInput = `${headerB64}.${payloadB64}`;
 	const sig = signDetached(null, Buffer.from(signingInput, "utf8"), createPrivateKey(privateKeyPem)).toString("base64url");
 	return `${signingInput}.${sig}`;
+
 }
 
 function createFakeDataSource() {
+
 	const store = new Map<string, Setting>();
 	const repo = {
 		findOneBy: vi.fn(async ({ key }: { key: string }) => store.get(key) ?? null),
@@ -52,6 +51,7 @@ function createFakeDataSource() {
 			getRepository: vi.fn(() => repo),
 		} as unknown as DataSource,
 	};
+
 }
 
 describe("CloudEntitlementService", () => {
@@ -90,7 +90,8 @@ describe("CloudEntitlementService", () => {
 
 		const entitlementsToken = signTestEntitlements({ serverInstanceId: instanceId });
 
-		const fetchMock = vi.spyOn(globalThis, "fetch")
+		const fetchMock = vi
+			.spyOn(globalThis, "fetch")
 			.mockResolvedValueOnce(
 				new Response(
 					JSON.stringify({
@@ -102,12 +103,7 @@ describe("CloudEntitlementService", () => {
 					{ status: 200, headers: { "content-type": "application/json" } },
 				),
 			)
-			.mockResolvedValueOnce(
-				new Response(
-					JSON.stringify({ entitlementsToken }),
-					{ status: 200, headers: { "content-type": "application/json" } },
-				),
-			);
+			.mockResolvedValueOnce(new Response(JSON.stringify({ entitlementsToken }), { status: 200, headers: { "content-type": "application/json" } }));
 
 		const result = await service.completeOAuthCallback("auth-code-123", state);
 		expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -132,12 +128,8 @@ describe("CloudEntitlementService", () => {
 		const entitlementsToken = signTestEntitlements({ linkId: "l1", serverInstanceId: instanceId });
 
 		vi.spyOn(globalThis, "fetch")
-			.mockResolvedValueOnce(
-				new Response(JSON.stringify({ access_token: "a", refresh_token: "r", expires_in: 3600, link_id: "l1" }), { status: 200 }),
-			)
-			.mockResolvedValueOnce(
-				new Response(JSON.stringify({ entitlementsToken }), { status: 200 }),
-			)
+			.mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "a", refresh_token: "r", expires_in: 3600, link_id: "l1" }), { status: 200 }))
+			.mockResolvedValueOnce(new Response(JSON.stringify({ entitlementsToken }), { status: 200 }))
 			.mockRejectedValueOnce(new Error("Network unreachable"));
 
 		await service.completeOAuthCallback("code", state);
@@ -151,10 +143,7 @@ describe("CloudEntitlementService", () => {
 	it("rejects forged or tampered entitlement tokens and instanceId mismatches", () => {
 		const valid = signTestEntitlements({ serverInstanceId: "inst-1" });
 		const [h, p, s] = valid.split(".");
-		const tamperedPayload = Buffer.from(
-			JSON.stringify({ ...JSON.parse(Buffer.from(p, "base64url").toString("utf8")), plans: [] }),
-			"utf8",
-		).toString("base64url");
+		const tamperedPayload = Buffer.from(JSON.stringify({ ...JSON.parse(Buffer.from(p, "base64url").toString("utf8")), plans: [] }), "utf8").toString("base64url");
 		expect(() => verifyEntitlementsToken(`${h}.${tamperedPayload}.${s}`)).toThrow(/signature verification failed/i);
 
 		const { privateKey: rogueKey } = generateKeyPairSync("ed25519", {

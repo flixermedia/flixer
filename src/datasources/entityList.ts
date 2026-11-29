@@ -74,6 +74,7 @@ import { Invitation } from "../entities/invitation.entity.js";
 import { InvitationServer } from "../entities/invitationServer.entity.js";
 import { InvitationUsage } from "../entities/invitationUsage.entity.js";
 import { UserLinkedAccount } from "../entities/userLinkedAccount.entity.js";
+import { MusicQueueItem, MusicQueueState } from "../entities/musicQueue.entity.js";
 
 export const ENTITIES = [
 	User,
@@ -172,4 +173,6 @@ export const ENTITIES = [
 	InvitationServer,
 	InvitationUsage,
 	UserLinkedAccount,
+	MusicQueueItem,
+	MusicQueueState,
 ];

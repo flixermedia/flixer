@@ -26,6 +26,8 @@ import { EnableSocialAndSharedRls1798300000045 } from "../migrations/enableSocia
 import { EnableCatalogAndAdminRls1798300000046 } from "../migrations/enableCatalogAndAdminRls1798300000046.js";
 import { AddMultiServiceInvitesAndLinkedAccounts1798300000047 } from "../migrations/addMultiServiceInvitesAndLinkedAccounts1798300000047.js";
 import { AddIssueReportAttachments1798300000048 } from "../migrations/addIssueReportAttachments1798300000048.js";
+import { CreateMusicQueue1798300000049 } from "../migrations/createMusicQueue1798300000049.js";
+import { AddUserDownloadAccess1798300000050 } from "../migrations/addUserDownloadAccess1798300000050.js";
 import { CreateMailServer1798000000000 } from "../migrations/createMailServer1798000000000.js";
 import { CreateUserAccessPolicies1798200000000 } from "../migrations/createUserAccessPolicies1798200000000.js";
 import { CreatePayments1798300000000 } from "../migrations/createPayments1798300000000.js";
@@ -224,4 +226,6 @@ export const MIGRATIONS = [
 	EnableCatalogAndAdminRls1798300000046,
 	AddMultiServiceInvitesAndLinkedAccounts1798300000047,
 	AddIssueReportAttachments1798300000048,
+	CreateMusicQueue1798300000049,
+	AddUserDownloadAccess1798300000050,
 ];

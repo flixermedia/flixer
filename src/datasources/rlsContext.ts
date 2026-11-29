@@ -10,11 +10,10 @@ const rlsStorage = new AsyncLocalStorage<EntityManager>();
 
 /** Applies the restricted flixer_app role and user/role GUCs for the lifetime of the current transaction. */
 export async function applyRlsSession(queryRunner: QueryRunner, identity: RlsIdentity): Promise<void> {
+
 	await queryRunner.query(`SET LOCAL ROLE flixer_app`);
-	await queryRunner.query(`SELECT set_config('app.user_id', $1, true), set_config('app.user_role', $2, true)`, [
-		identity.userId ?? "",
-		identity.role ?? "anonymous",
-	]);
+	await queryRunner.query(`SELECT set_config('app.user_id', $1, true), set_config('app.user_role', $2, true)`, [identity.userId ?? "", identity.role ?? "anonymous"]);
+
 }
 
 /** Runs fn inside a transaction bound to the flixer_app role and user identity via AsyncLocalStorage. */

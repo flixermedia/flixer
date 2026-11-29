@@ -5,6 +5,7 @@ import { Mailbox } from "../../entities/mailbox.entity.js";
 import { MailDomainService } from "./mailDomainService.js";
 
 function makeService(mailboxes: Array<Pick<Mailbox, "id" | "address" | "kind">>) {
+
 	const domain = { id: "dom-1", domain: "example.com", allowSubdomains: false } as MailDomain;
 	const domainRepo = {
 		findOneBy: vi.fn().mockResolvedValue(domain),
@@ -25,13 +26,12 @@ function makeService(mailboxes: Array<Pick<Mailbox, "id" | "address" | "kind">>)
 		domainRepo,
 		mailboxRepo,
 	};
+
 }
 
 describe("MailDomainService.remove", () => {
 	it("removes the default system mailbox automatically when deleting a domain", async () => {
-		const { service, domainRepo, mailboxRepo } = makeService([
-			{ id: "mb-sys", address: "noreply@example.com", kind: "system" },
-		]);
+		const { service, domainRepo, mailboxRepo } = makeService([{ id: "mb-sys", address: "noreply@example.com", kind: "system" }]);
 
 		await service.remove("dom-1");
 

@@ -39,6 +39,7 @@ export interface LinkedServiceOutcome {
 }
 
 function invitationTargetServers(invitation: Invitation): InviteServer[] {
+
 	const byId = new Map<string, InviteServer>();
 	for (const target of invitation.targets ?? []) {
 		if (target.server) {
@@ -49,6 +50,7 @@ function invitationTargetServers(invitation: Invitation): InviteServer[] {
 		byId.set(invitation.server.id, invitation.server);
 	}
 	return Array.from(byId.values());
+
 }
 
 export function encryptPendingCredentials(credentials: PendingInviteCredentials): string {
@@ -83,12 +85,7 @@ export class InviteFulfillmentService {
 	 * Provisions all external media servers on an invitation (single- or multi-service)
 	 * and records each result in `user_linked_accounts`.
 	 */
-	async fulfillAll(
-		usage: InvitationUsage,
-		invitation: Invitation,
-		credentials: PendingInviteCredentials,
-		options?: { requireVerification?: boolean; toleratePartialFailure?: boolean; skipPlex?: boolean },
-	): Promise<{ primary: ExternalAccountResult | null; linkedResults: LinkedServiceOutcome[] }> {
+	async fulfillAll(usage: InvitationUsage, invitation: Invitation, credentials: PendingInviteCredentials, options?: { requireVerification?: boolean; toleratePartialFailure?: boolean; skipPlex?: boolean }): Promise<{ primary: ExternalAccountResult | null; linkedResults: LinkedServiceOutcome[] }> {
 		const servers = invitationTargetServers(invitation).filter((s) => !(options?.skipPlex && s.type === "plex"));
 		const requireVerification = Boolean(options?.requireVerification);
 		const toleratePartial = Boolean(options?.toleratePartialFailure) || servers.length > 1;
@@ -140,13 +137,7 @@ export class InviteFulfillmentService {
 		return { primary, linkedResults };
 	}
 
-	private async provisionOneServer(
-		usage: InvitationUsage,
-		invitation: Invitation,
-		server: InviteServer,
-		credentials: PendingInviteCredentials,
-		requireVerification: boolean,
-	): Promise<{ result: ExternalAccountResult | null; outcome: LinkedServiceOutcome }> {
+	private async provisionOneServer(usage: InvitationUsage, invitation: Invitation, server: InviteServer, credentials: PendingInviteCredentials, requireVerification: boolean): Promise<{ result: ExternalAccountResult | null; outcome: LinkedServiceOutcome }> {
 		const apiKey = server.apiKeyEncrypted ? decryptSecret(server.apiKeyEncrypted) : null;
 		const serverUrl = server.externalUrl?.trim() || server.url;
 
@@ -155,9 +146,7 @@ export class InviteFulfillmentService {
 			const existing = typeof linkedRepo?.findOneBy === "function" ? await linkedRepo.findOneBy({ userId: usage.userId, serverId: server.id }) : null;
 			if (existing && existing.status === "completed") {
 				if (existing.externalUserId && (server.type === "jellyfin" || server.type === "emby")) {
-					await grantExternalLibraryAccess(server.type, server.url, apiKey, existing.externalUserId, invitation.externalLibraryIds, invitation.allowDownloads).catch((err) =>
-						logger().warn(`Could not merge library access on ${server.name}: ${err instanceof Error ? err.message : String(err)}`),
-					);
+					await grantExternalLibraryAccess(server.type, server.url, apiKey, existing.externalUserId, invitation.externalLibraryIds, invitation.allowDownloads).catch((err) => logger().warn(`Could not merge library access on ${server.name}: ${err instanceof Error ? err.message : String(err)}`));
 				}
 				return {
 					result: { externalUserId: existing.externalUserId, invitedEmail: existing.externalEmail },
@@ -256,11 +245,7 @@ export class InviteFulfillmentService {
 		}
 	}
 
-	private async upsertLinkedAccount(
-		userId: string | null,
-		serverId: string,
-		fields: Partial<Pick<UserLinkedAccount, "externalUserId" | "externalUsername" | "externalEmail" | "status" | "error" | "pendingCredentials" | "lastSyncedAt">>,
-	): Promise<void> {
+	private async upsertLinkedAccount(userId: string | null, serverId: string, fields: Partial<Pick<UserLinkedAccount, "externalUserId" | "externalUsername" | "externalEmail" | "status" | "error" | "pendingCredentials" | "lastSyncedAt">>): Promise<void> {
 		if (!userId) return;
 		const repo = this.dataSource.getRepository(UserLinkedAccount);
 		if (typeof repo?.findOneBy !== "function" || typeof repo?.save !== "function") return;

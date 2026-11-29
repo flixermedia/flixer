@@ -1,24 +1,10 @@
 import type { MigrationInterface, QueryRunner } from "typeorm";
 
-const TABLES = [
-	"playlists",
-	"playlist_items",
-	"video_collections",
-	"video_collection_items",
-	"user_preferences",
-	"social_friendships",
-	"social_friend_invites",
-	"chat_conversations",
-	"chat_members",
-	"chat_messages",
-	"chat_mls_key_packages",
-	"chat_mls_welcomes",
-	"mailboxes",
-	"mail_messages",
-] as const;
+const TABLES = ["playlists", "playlist_items", "video_collections", "video_collection_items", "user_preferences", "social_friendships", "social_friend_invites", "chat_conversations", "chat_members", "chat_messages", "chat_mls_key_packages", "chat_mls_welcomes", "mailboxes", "mail_messages"] as const;
 
 /** Enables RLS on visibility-shared, social, chat/MLS, and mail tables. */
 export class EnableSocialAndSharedRls1798300000045 implements MigrationInterface {
+
 	name = "EnableSocialAndSharedRls1798300000045";
 
 	async up(queryRunner: QueryRunner): Promise<void> {

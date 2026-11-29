@@ -1,6 +1,7 @@
 import type { MigrationInterface, QueryRunner } from "typeorm";
 
 export class AddIssueReportAttachments1798300000048 implements MigrationInterface {
+
 	name = "AddIssueReportAttachments1798300000048";
 
 	public async up(queryRunner: QueryRunner): Promise<void> {

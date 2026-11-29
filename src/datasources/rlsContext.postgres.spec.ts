@@ -66,23 +66,15 @@ describe.skipIf(!databaseUrl)("PostgreSQL Row-Level Security", () => {
 	});
 
 	it("isolates favorites per user under flixer_app", async () => {
-		const rowsA = await runWithRlsTransaction(dataSource, { userId: userA, role: "user" }, () =>
-			rlsRepo(dataSource, Favorite).find(),
-		);
+		const rowsA = await runWithRlsTransaction(dataSource, { userId: userA, role: "user" }, () => rlsRepo(dataSource, Favorite).find());
 		expect(rowsA.map((r) => r.itemId)).toEqual([itemA]);
 
-		const rowsB = await runWithRlsTransaction(dataSource, { userId: userB, role: "user" }, () =>
-			rlsRepo(dataSource, Favorite).find(),
-		);
+		const rowsB = await runWithRlsTransaction(dataSource, { userId: userB, role: "user" }, () => rlsRepo(dataSource, Favorite).find());
 		expect(rowsB.map((r) => r.itemId)).toEqual([itemB]);
 	});
 
 	it("blocks inserting a row for another user under flixer_app", async () => {
-		await expect(
-			runWithRlsTransaction(dataSource, { userId: userA, role: "user" }, () =>
-				rlsRepo(dataSource, Favorite).insert({ userId: userB, itemId: randomUUID() }),
-			),
-		).rejects.toThrow();
+		await expect(runWithRlsTransaction(dataSource, { userId: userA, role: "user" }, () => rlsRepo(dataSource, Favorite).insert({ userId: userB, itemId: randomUUID() }))).rejects.toThrow();
 	});
 
 	it("returns zero rows when unauthenticated under flixer_app", async () => {
@@ -91,26 +83,18 @@ describe.skipIf(!databaseUrl)("PostgreSQL Row-Level Security", () => {
 	});
 
 	it("enforces visibility on playlists and blocks non-owner updates", async () => {
-		const visibleToB = await runWithRlsTransaction(dataSource, { userId: userB, role: "user" }, () =>
-			rlsRepo(dataSource, Playlist).findBy({ userId: userA }),
-		);
+		const visibleToB = await runWithRlsTransaction(dataSource, { userId: userB, role: "user" }, () => rlsRepo(dataSource, Playlist).findBy({ userId: userA }));
 		expect(visibleToB.map((p) => p.id)).toEqual([publicPlaylistId]);
 
-		const updateAttempt = await runWithRlsTransaction(dataSource, { userId: userB, role: "user" }, () =>
-			rlsRepo(dataSource, Playlist).update({ id: publicPlaylistId }, { name: "Hacked" }),
-		);
+		const updateAttempt = await runWithRlsTransaction(dataSource, { userId: userB, role: "user" }, () => rlsRepo(dataSource, Playlist).update({ id: publicPlaylistId }, { name: "Hacked" }));
 		expect(updateAttempt.affected).toBe(0);
 	});
 
 	it("restricts admin-only settings to admin role", async () => {
-		const userRows = await runWithRlsTransaction(dataSource, { userId: userA, role: "user" }, () =>
-			rlsRepo(dataSource, Setting).findBy({ key: settingKey }),
-		);
+		const userRows = await runWithRlsTransaction(dataSource, { userId: userA, role: "user" }, () => rlsRepo(dataSource, Setting).findBy({ key: settingKey }));
 		expect(userRows).toEqual([]);
 
-		const adminRows = await runWithRlsTransaction(dataSource, { userId: userA, role: "admin" }, () =>
-			rlsRepo(dataSource, Setting).findBy({ key: settingKey }),
-		);
+		const adminRows = await runWithRlsTransaction(dataSource, { userId: userA, role: "admin" }, () => rlsRepo(dataSource, Setting).findBy({ key: settingKey }));
 		expect(adminRows).toHaveLength(1);
 	});
 });

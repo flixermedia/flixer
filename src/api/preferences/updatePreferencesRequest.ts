@@ -58,5 +58,8 @@ export class UpdatePreferencesRequest {
 	@Nullable(String)
 	themeId?: string | null;
 
+	@Property()
+	musicSettings?: Record<string, unknown> | null;
+
 	[key: string]: unknown;
 }

@@ -52,6 +52,12 @@ const fastifyPlugins = [
 	"@fastify/accepts",
 	"@fastify/cookie",
 	{
+		use: "@fastify/compress",
+		options: {
+			threshold: 1024,
+		},
+	},
+	{
 		use: "fastify-raw-body",
 		options: {
 			global: false,

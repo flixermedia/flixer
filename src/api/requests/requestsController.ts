@@ -72,18 +72,19 @@ export class RequestsController {
 	}
 
 	@Get("/discover")
-	async discover(@QueryParams("section", String) section: string | undefined, @HeaderParams("authorization") authorization?: string) {
+	async discover(@QueryParams("section", String) section: string | undefined, @Context() ctx: PlatformContext, @HeaderParams("authorization") authorization?: string) {
 		const user = await this.authService.getAuthenticatedUser(authorization);
 		if (!DISCOVER_SECTIONS.includes(section as DiscoverSection)) {
 			throw new BadRequest("Unknown discover section.");
 		}
+		ctx.response.setHeader("Cache-Control", "private, max-age=300");
 		return this.requests.discover(user, section as DiscoverSection);
 	}
 
 	@Get("/details/:type/:id")
 	async details(@PathParams("type") type: string, @PathParams("id") id: string, @HeaderParams("authorization") authorization?: string) {
 		const user = await this.authService.getAuthenticatedUser(authorization);
-		if (type !== "movie" && type !== "tv" && type !== "music") {
+		if (type !== "movie" && type !== "tv" && type !== "music" && type !== "artist" && type !== "collection") {
 			throw new NotFound("Unknown media type.");
 		}
 		return this.requests.details(user, type, id);

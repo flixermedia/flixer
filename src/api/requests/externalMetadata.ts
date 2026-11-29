@@ -1,8 +1,10 @@
 import type { RequestMediaType, RequestSource, RequestStatus } from "../../entities/mediaRequest.entity.js";
 
+export type ExternalCardType = RequestMediaType | "artist" | "collection";
+
 export interface ExternalMediaCard {
 	source: RequestSource;
-	type: RequestMediaType;
+	type: ExternalCardType;
 	id: string;
 	title: string;
 	year: number | null;
@@ -29,6 +31,7 @@ export interface ExternalMediaDetail extends ExternalMediaCard {
 	artist: string | null;
 	seasons: ExternalSeason[] | null;
 	tracklist: string[] | null;
+	items?: ExternalMediaCard[] | null;
 }
 
 export type DiscoverSection = "trending" | "movies" | "tv" | "upcoming" | "music";
@@ -48,6 +51,11 @@ export function yearOf(value: unknown): number | null {
 
 }
 
+/** Strips Discogs "(2)" disambiguation suffixes from artist names. */
+export function cleanDiscogsArtist(value: string): string {
+	return value.replace(/\s*\(\d+\)$/, "").trim();
+}
+
 /** Discogs titles look like "Artist - Album"; some artists carry a "(2)" disambiguation suffix. */
 export function splitDiscogsTitle(value: string): { artist: string | null; title: string } {
 
@@ -55,10 +63,7 @@ export function splitDiscogsTitle(value: string): { artist: string | null; title
 	if (index < 0) {
 		return { artist: null, title: value.trim() };
 	}
-	const artist = value
-		.slice(0, index)
-		.replace(/\s*\(\d+\)$/, "")
-		.trim();
+	const artist = cleanDiscogsArtist(value.slice(0, index));
 	return { artist: artist || null, title: value.slice(index + 3).trim() };
 
 }

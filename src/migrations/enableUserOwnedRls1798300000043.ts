@@ -1,17 +1,6 @@
 import type { MigrationInterface, QueryRunner } from "typeorm";
 
-const DIRECT_USER_TABLES = [
-	"favorites",
-	"watch_progress",
-	"watch_later_items",
-	"up_next_queue_items",
-	"recommendation_feedback",
-	"playback_history",
-	"listening_history",
-	"playback_history_hidden_sessions",
-	"push_subscriptions",
-	"user_webhooks",
-] as const;
+const DIRECT_USER_TABLES = ["favorites", "watch_progress", "watch_later_items", "up_next_queue_items", "recommendation_feedback", "playback_history", "listening_history", "playback_history_hidden_sessions", "push_subscriptions", "user_webhooks"] as const;
 
 export class EnableUserOwnedRls1798300000043 implements MigrationInterface {
 

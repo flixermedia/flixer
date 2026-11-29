@@ -26,6 +26,10 @@ export class User {
 	@Column({ name: "original_access", type: "varchar", length: 8, default: "inherit" })
 	originalAccess!: OriginalAccess;
 
+	/** Overrides the server-wide downloads_access policy for this user. */
+	@Column({ name: "download_access", type: "varchar", length: 8, default: "inherit" })
+	downloadAccess!: OriginalAccess;
+
 	@Column({ name: "password_hash", type: "varchar", length: 255 })
 	passwordHash!: string;
 

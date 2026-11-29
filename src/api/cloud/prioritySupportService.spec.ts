@@ -20,9 +20,7 @@ function createMockEntitlements(entitled: boolean): CloudEntitlementService {
 			instanceId: "inst-1",
 			account: { uid: "uid1", email: "admin@example.com", displayName: "Admin" },
 			linkId: "link1",
-			plans: entitled
-				? [{ id: "priority_support", name: "Priority Support", status: "active", kind: "subscription" as const, active: true, cancelAtPeriodEnd: false, currentPeriodEnd: null, features: ["priority_support"] }]
-				: [],
+			plans: entitled ? [{ id: "priority_support", name: "Priority Support", status: "active", kind: "subscription" as const, active: true, cancelAtPeriodEnd: false, currentPeriodEnd: null, features: ["priority_support"] }] : [],
 			features: entitled ? ["priority_support"] : [],
 			syncedAt: "2026-11-26T18:00:00.000Z",
 			lastSyncAttemptAt: "2026-11-26T18:00:00.000Z",
@@ -55,7 +53,8 @@ describe("PrioritySupportService", () => {
 
 	it("proxies GET and POST messages to flixer-cloud prioritySupportChat", async () => {
 		const service = new PrioritySupportService(createMockEntitlements(true));
-		const fetchMock = vi.spyOn(globalThis, "fetch")
+		const fetchMock = vi
+			.spyOn(globalThis, "fetch")
 			.mockResolvedValueOnce(
 				new Response(
 					JSON.stringify({

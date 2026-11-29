@@ -6,7 +6,7 @@ import type { RequestMediaType } from "../../entities/mediaRequest.entity.js";
 import { Setting } from "../../entities/setting.entity.js";
 import { discogsImagePath, tmdbImagePath } from "./tmdbImageCache.js";
 import { INDEXER_LANGUAGE_KEY, INDEXER_PROVIDERS_KEY } from "../indexer/indexerSettingsService.js";
-import { type DiscoverSection, type ExternalMediaCard, type ExternalMediaDetail, splitDiscogsTitle, yearOf } from "./externalMetadata.js";
+import { type DiscoverSection, type ExternalCardType, type ExternalMediaCard, type ExternalMediaDetail, cleanDiscogsArtist, normalizeTitle, splitDiscogsTitle, yearOf } from "./externalMetadata.js";
 
 const TMDB_API = "https://api.themoviedb.org/3";
 const DISCOGS_API = "https://api.discogs.com";
@@ -34,6 +34,7 @@ function image(path: unknown, size: string): string | null {
 /** Looks titles up on TMDB (movies and shows) and Discogs (albums) for things that are not in the library yet. */
 @Injectable()
 export class ExternalMetadataService {
+	private readonly movieCollectionCache = new Map<string, { id: string; name: string; poster: string | null } | null>();
 
 	constructor(@Inject(DefaultDataSource) private readonly dataSource: DataSource) {}
 
@@ -160,6 +161,46 @@ export class ExternalMetadataService {
 		};
 	}
 
+	private async movieCollection(movieId: string): Promise<{ id: string; name: string; poster: string | null } | null> {
+		if (this.movieCollectionCache.has(movieId)) {
+			return this.movieCollectionCache.get(movieId) ?? null;
+		}
+		try {
+			const body = await this.tmdb(`/movie/${movieId}`);
+			const col = asRecord(body.belongs_to_collection);
+			const id = col.id;
+			const name = text(col.name);
+			const result = typeof id === "number" && name ? { id: String(id), name, poster: image(col.poster_path, "w342") } : null;
+			if (this.movieCollectionCache.size >= 500) this.movieCollectionCache.clear();
+			this.movieCollectionCache.set(movieId, result);
+			return result;
+		} catch {
+			return null;
+		}
+	}
+
+	private discogsArtistCard(entry: Json): ExternalMediaCard | null {
+		const id = entry.id;
+		const label = text(entry.title);
+		if ((typeof id !== "number" && typeof id !== "string") || !label) {
+			return null;
+		}
+		const name = cleanDiscogsArtist(label);
+		if (!name) return null;
+		const cover = text(entry.cover_image) ?? text(entry.thumb);
+		return {
+			source: "discogs",
+			type: "artist",
+			id: String(id),
+			title: name,
+			year: null,
+			poster: cover && !cover.includes("spacer.gif") ? discogsImagePath(cover) : null,
+			overview: null,
+			status: "none",
+			requestId: null,
+		};
+	}
+
 	async search(query: string, type?: RequestMediaType, enabled: Record<RequestMediaType, boolean> = { movie: true, tv: true, music: true }): Promise<ExternalMediaCard[]> {
 		const config = await this.isConfigured();
 		const wanted = (kind: RequestMediaType) => (!type || type === kind) && enabled[kind];
@@ -167,22 +208,81 @@ export class ExternalMetadataService {
 
 		if (config.tmdb && (wanted("movie") || wanted("tv"))) {
 			jobs.push(
-				this.tmdb("/search/multi", { query, include_adult: "false" }).then((body) =>
-					asList(body.results)
+				this.tmdb("/search/multi", { query, include_adult: "false" }).then(async (body) => {
+					const raw = asList(body.results)
 						.filter((entry) => (entry.media_type === "movie" && wanted("movie")) || (entry.media_type === "tv" && wanted("tv")))
 						.map((entry) => this.tmdbCard(entry, entry.media_type as "movie" | "tv"))
 						.filter((card): card is ExternalMediaCard => card !== null)
-						.slice(0, 24),
-				),
+						.slice(0, 24);
+					const collections = await Promise.all(raw.map((card) => (card.type === "movie" ? this.movieCollection(card.id) : Promise.resolve(null))));
+					const seenCollections = new Set<string>();
+					const unified: ExternalMediaCard[] = [];
+					for (let i = 0; i < raw.length; i++) {
+						const card = raw[i];
+						const col = collections[i];
+						if (!col) {
+							unified.push(card);
+							continue;
+						}
+						if (seenCollections.has(col.id)) continue;
+						seenCollections.add(col.id);
+						unified.push({
+							source: "tmdb",
+							type: "collection",
+							id: col.id,
+							title: col.name,
+							year: null,
+							poster: col.poster ?? card.poster,
+							overview: null,
+							status: "none",
+							requestId: null,
+						});
+					}
+					return unified;
+				}),
 			);
 		}
 		if (config.discogs && wanted("music")) {
 			jobs.push(
-				this.discogs("/database/search", { q: query, type: "master", per_page: "24" }).then((body) =>
-					asList(body.results)
-						.map((entry) => this.discogsCard(entry))
-						.filter((card): card is ExternalMediaCard => card !== null),
-				),
+				Promise.all([
+					this.discogs("/database/search", { q: query, type: "artist", per_page: "12" }).catch(() => ({ results: [] })),
+					this.discogs("/database/search", { q: query, type: "master", per_page: "24" }).catch(() => ({ results: [] })),
+				]).then(([artistBody, masterBody]) => {
+					const seenArtists = new Set<string>();
+					const unified: ExternalMediaCard[] = [];
+					for (const entry of asList(artistBody.results)) {
+						const card = this.discogsArtistCard(entry);
+						if (!card) continue;
+						const key = normalizeTitle(card.title);
+						if (!key || seenArtists.has(key)) continue;
+						seenArtists.add(key);
+						unified.push(card);
+					}
+					for (const entry of asList(masterBody.results)) {
+						const card = this.discogsCard(entry);
+						if (!card) continue;
+						const artist = card.overview;
+						if (!artist) {
+							unified.push(card);
+							continue;
+						}
+						const key = normalizeTitle(artist);
+						if (!key || seenArtists.has(key)) continue;
+						seenArtists.add(key);
+						unified.push({
+							source: "discogs",
+							type: "artist",
+							id: `name:${encodeURIComponent(artist)}`,
+							title: artist,
+							year: null,
+							poster: card.poster,
+							overview: null,
+							status: "none",
+							requestId: null,
+						});
+					}
+					return unified;
+				}),
 			);
 		}
 
@@ -228,11 +328,126 @@ export class ExternalMetadataService {
 		return cards.filter((card): card is ExternalMediaCard => card !== null);
 	}
 
-	async details(type: RequestMediaType, id: string): Promise<ExternalMediaDetail> {
+	async details(type: ExternalCardType, id: string): Promise<ExternalMediaDetail> {
+		if (type === "artist") {
+			return this.artistDetails(id);
+		}
 		if (!/^\d{1,12}$/.test(id)) {
 			throw new BadRequest("Invalid id.");
 		}
+		if (type === "collection") {
+			return this.collectionDetails(id);
+		}
 		return type === "music" ? this.albumDetails(id) : this.screenDetails(type, id);
+	}
+
+	private async collectionDetails(id: string): Promise<ExternalMediaDetail> {
+		const body = await this.tmdb(`/collection/${id}`);
+		const name = text(body.name);
+		if (!name) {
+			throw new NotFound("Collection not found at TMDB.");
+		}
+		const items = asList(body.parts)
+			.map((part) => this.tmdbCard(part, "movie"))
+			.filter((card): card is ExternalMediaCard => card !== null)
+			.sort((a, b) => (a.year ?? 9999) - (b.year ?? 9999));
+		return {
+			source: "tmdb",
+			type: "collection",
+			id,
+			title: name,
+			year: null,
+			poster: image(body.poster_path, "w342") ?? items[0]?.poster ?? null,
+			overview: text(body.overview),
+			status: "none",
+			requestId: null,
+			backdrop: image(body.backdrop_path, "w1280"),
+			tagline: null,
+			genres: [],
+			runtimeMinutes: null,
+			rating: null,
+			cast: [],
+			artist: null,
+			seasons: null,
+			tracklist: null,
+			items,
+		};
+	}
+
+	private async artistDetails(id: string): Promise<ExternalMediaDetail> {
+		let artistId = id;
+		if (id.startsWith("name:")) {
+			let artistName = "";
+			try {
+				artistName = decodeURIComponent(id.slice(5)).trim();
+			} catch {
+				throw new BadRequest("Invalid artist name.");
+			}
+			if (!artistName) throw new BadRequest("Invalid artist name.");
+			const search = await this.discogs("/database/search", { q: artistName, type: "artist", per_page: "1" });
+			const first = asList(search.results)[0];
+			if (!first || (typeof first.id !== "number" && typeof first.id !== "string")) {
+				throw new NotFound("Artist not found at Discogs.");
+			}
+			artistId = String(first.id);
+		} else if (!/^\d{1,12}$/.test(id)) {
+			throw new BadRequest("Invalid id.");
+		}
+		const [artistBody, releasesBody] = await Promise.all([
+			this.discogs(`/artists/${artistId}`),
+			this.discogs(`/artists/${artistId}/releases`, { sort: "year", sort_order: "desc", per_page: "50" }),
+		]);
+		const rawName = text(artistBody.name);
+		if (!rawName) {
+			throw new NotFound("Artist not found at Discogs.");
+		}
+		const artistName = cleanDiscogsArtist(rawName);
+		const images = asList(artistBody.images);
+		const cover = text(images[0]?.uri) ?? text(images[0]?.resource_url);
+		const seen = new Set<string>();
+		const items: ExternalMediaCard[] = [];
+		for (const release of asList(releasesBody.releases)) {
+			if (release.type !== "master") continue;
+			const releaseId = release.id;
+			const title = text(release.title);
+			if ((typeof releaseId !== "number" && typeof releaseId !== "string") || !title) continue;
+			const key = String(releaseId);
+			if (seen.has(key)) continue;
+			seen.add(key);
+			const thumb = text(release.thumb);
+			items.push({
+				source: "discogs",
+				type: "music",
+				id: key,
+				title,
+				year: yearOf(release.year),
+				poster: thumb && !thumb.includes("spacer.gif") ? discogsImagePath(thumb) : null,
+				overview: artistName,
+				status: "none",
+				requestId: null,
+			});
+		}
+		return {
+			source: "discogs",
+			type: "artist",
+			id: artistId,
+			title: artistName,
+			year: null,
+			poster: cover && !cover.includes("spacer.gif") ? discogsImagePath(cover) : null,
+			overview: text(artistBody.profile),
+			status: "none",
+			requestId: null,
+			backdrop: null,
+			tagline: null,
+			genres: [],
+			runtimeMinutes: null,
+			rating: null,
+			cast: [],
+			artist: artistName,
+			seasons: null,
+			tracklist: null,
+			items,
+		};
 	}
 
 	private async screenDetails(type: "movie" | "tv", id: string): Promise<ExternalMediaDetail> {

@@ -105,7 +105,8 @@ export class MediaHomeController {
 	}
 
 	@Get("/search/genres")
-	async genres(@HeaderParams("authorization") authorization?: string) {
+	async genres(@Context() ctx: PlatformContext, @HeaderParams("authorization") authorization?: string) {
+		ctx.response.setHeader("Cache-Control", "private, max-age=300");
 		return this.home.genres(await this.access.resolve(authorization));
 	}
 
@@ -128,6 +129,8 @@ export class MediaHomeController {
 		@QueryParams("hdr", String) hdr?: string,
 		@QueryParams("resolution", Number) resolution?: number,
 		@QueryParams("audioLanguage", String) audioLanguage?: string,
+		@QueryParams("limit", Number) limit?: number,
+		@QueryParams("offset", Number) offset?: number,
 	) {
 		const policy = await this.access.resolve(authorization);
 		const result = await this.home.search(
@@ -152,7 +155,9 @@ export class MediaHomeController {
 			policy,
 		);
 		ctx.response.setHeader("X-Flixer-Search-Engine", result.engine);
-		return result.items;
+		const start = typeof offset === "number" && Number.isInteger(offset) && offset >= 0 ? offset : 0;
+		const max = typeof limit === "number" && Number.isInteger(limit) && limit > 0 ? Math.min(limit, 100) : undefined;
+		return max !== undefined ? result.items.slice(start, start + max) : result.items;
 	}
 
 	@Get("/people/:id/image")

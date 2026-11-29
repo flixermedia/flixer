@@ -316,12 +316,7 @@ export class IssueReportsService {
 		if (report.chatConversationId) {
 			await this.chat.supportChatChanged(report.chatConversationId);
 		}
-		await this.notifyRequester(
-			id,
-			open ? "Live chat opened for your issue" : "Live chat closed for your issue",
-			`"${report.title}"`,
-			open && report.chatConversationId ? `/chat/${report.chatConversationId}` : `/issues/${id}`,
-		);
+		await this.notifyRequester(id, open ? "Live chat opened for your issue" : "Live chat closed for your issue", `"${report.title}"`, open && report.chatConversationId ? `/chat/${report.chatConversationId}` : `/issues/${id}`);
 		return this.adminDetail(id, authorization);
 	}
 
@@ -401,7 +396,13 @@ export class IssueReportsService {
 			if (dataUrl.length > 3_500_000) {
 				throw new BadRequest("Each attached image must be under 2.5 MB.");
 			}
-			const rawName = typeof record.name === "string" && record.name.trim() ? record.name.trim().replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80) : "image.png";
+			const rawName =
+				typeof record.name === "string" && record.name.trim()
+					? record.name
+							.trim()
+							.replace(/[^a-zA-Z0-9._-]/g, "_")
+							.slice(0, 80)
+					: "image.png";
 			cleaned.push({ id: randomUUID(), name: rawName, dataUrl, contentType: match[1] });
 		}
 		return cleaned;

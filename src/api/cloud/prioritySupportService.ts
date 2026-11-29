@@ -132,10 +132,7 @@ export class PrioritySupportService {
 		await this.deleteRemoteTicket(ticketId).catch(() => undefined);
 	}
 
-	private async syncTicketMessagesToChat(
-		ticketId: string,
-		remoteMessages: Array<{ id?: string; sender?: string; senderName?: string; text?: string }>,
-	): Promise<string | null> {
+	private async syncTicketMessagesToChat(ticketId: string, remoteMessages: Array<{ id?: string; sender?: string; senderName?: string; text?: string }>): Promise<string | null> {
 		if (!this.chatService) return null;
 		const map = await this.loadTicketChatMap();
 		const entry = map[ticketId];
@@ -187,16 +184,7 @@ export class PrioritySupportService {
 		const activePlans = status.plans.filter((p) => p.active).map((p) => `${p.name} (${p.id})`);
 		const activeFeatures = status.features;
 
-		const formattedText = [
-			"--- Flixer Server Diagnostics ---",
-			`Flixer Version: ${flixerVersion}`,
-			`Runtime: Node ${nodeVersion} on ${platform} (${arch})`,
-			`Uptime: ${uptimeSeconds}s`,
-			`Instance ID: ${status.instanceId || "unknown"}`,
-			`Cloud Link ID: ${status.linkId || "unknown"}`,
-			`Active Plans: ${activePlans.length > 0 ? activePlans.join(", ") : "none"}`,
-			`Last Cloud Sync: ${status.syncedAt || "never"}`,
-		].join("\n");
+		const formattedText = ["--- Flixer Server Diagnostics ---", `Flixer Version: ${flixerVersion}`, `Runtime: Node ${nodeVersion} on ${platform} (${arch})`, `Uptime: ${uptimeSeconds}s`, `Instance ID: ${status.instanceId || "unknown"}`, `Cloud Link ID: ${status.linkId || "unknown"}`, `Active Plans: ${activePlans.length > 0 ? activePlans.join(", ") : "none"}`, `Last Cloud Sync: ${status.syncedAt || "never"}`].join("\n");
 
 		return {
 			flixerVersion,
@@ -256,10 +244,7 @@ export class PrioritySupportService {
 		return this.handleCloudSupportResponse<{ closed: boolean; room: null }>(response);
 	}
 
-	async sendMessage(
-		message: string,
-		attachment?: SupportChatAttachmentInput,
-	): Promise<{ room: { rid: string; open: boolean } | null; message: SupportChatMessage; realtime?: SupportRealtimeConfig | null }> {
+	async sendMessage(message: string, attachment?: SupportChatAttachmentInput): Promise<{ room: { rid: string; open: boolean } | null; message: SupportChatMessage; realtime?: SupportRealtimeConfig | null }> {
 		const trimmed = message.trim();
 		const hasAttachment = Boolean(attachment?.dataUrl);
 		if ((!trimmed && !hasAttachment) || trimmed.length > 4000) {
@@ -295,7 +280,7 @@ export class PrioritySupportService {
 		return {
 			tickets: (data.tickets ?? []).map((t) => {
 				const id = typeof t.id === "string" ? t.id : "";
-				return { ...t, conversationId: id ? map[id]?.conversationId ?? null : null };
+				return { ...t, conversationId: id ? (map[id]?.conversationId ?? null) : null };
 			}),
 		};
 	}

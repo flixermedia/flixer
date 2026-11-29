@@ -294,6 +294,7 @@
 	{ "key": "issue_reports_enabled", "defaultValue": true, "isPublic": true },
 	{ "key": "issue_reports_categories", "defaultValue": ["Playback", "Audio or subtitles", "Metadata", "Missing content", "App issue", "Other"], "isPublic": true },
 	{ "key": "issue_reports_chat_enabled", "defaultValue": true, "isPublic": true },
+	{ "key": "chat_enabled", "defaultValue": true, "isPublic": true },
 	{ "key": "chat_e2ee_enabled", "defaultValue": false, "isPublic": false },
 	{ "key": "chat_user_downgrade_enabled", "defaultValue": false, "isPublic": false },
 	{ "key": "calls_enabled", "defaultValue": false, "isPublic": false },

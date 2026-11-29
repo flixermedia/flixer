@@ -173,11 +173,7 @@ export class ChatService {
 		private readonly notifications: NotificationService,
 	) {}
 
-	setSupportTicketHandlers(handlers: {
-		onMessage: (conversationId: string, body: string) => Promise<void>;
-		onSync: (conversationId: string) => Promise<void>;
-		onDelete: (conversationId: string) => Promise<void>;
-	}): void {
+	setSupportTicketHandlers(handlers: { onMessage: (conversationId: string, body: string) => Promise<void>; onSync: (conversationId: string) => Promise<void>; onDelete: (conversationId: string) => Promise<void> }): void {
 		this.supportTicketMessageHandler = handlers.onMessage;
 		this.supportTicketSyncHandler = handlers.onSync;
 		this.supportTicketDeleteHandler = handlers.onDelete;
@@ -825,14 +821,7 @@ export class ChatService {
 				await this.storeMlsWelcomeRows(manager, userId, id, messageId, mlsWelcome.recipients, mlsWelcome.welcome, mlsWelcome.ratchetTree);
 			}
 			if (encrypted) {
-				const activeDevices = await manager
-					.getRepository(ChatMemberEntity)
-					.createQueryBuilder("member")
-					.innerJoin(ChatMlsDevice, "device", "device.userId = member.userId AND device.status = 'active'")
-					.select("member.userId", "user_id")
-					.addSelect("device.id", "device_id")
-					.where("member.conversationId = :id AND device.id <> :mlsDeviceId", { id, mlsDeviceId })
-					.getRawMany<{ user_id: string; device_id: string }>();
+				const activeDevices = await manager.getRepository(ChatMemberEntity).createQueryBuilder("member").innerJoin(ChatMlsDevice, "device", "device.userId = member.userId AND device.status = 'active'").select("member.userId", "user_id").addSelect("device.id", "device_id").where("member.conversationId = :id AND device.id <> :mlsDeviceId", { id, mlsDeviceId }).getRawMany<{ user_id: string; device_id: string }>();
 				const deliveries = await manager.getRepository(ChatMlsWelcome).find({ select: { deviceId: true }, where: { messageId } });
 				const expectedDevices = new Set(activeDevices.map(({ device_id }) => device_id));
 				const deliveredDevices = new Set(deliveries.map(({ deviceId }) => deviceId));
@@ -860,11 +849,7 @@ export class ChatService {
 	}
 
 	/** Records a system call-log entry in the conversation, deduplicated per `callId`. */
-	async logCall(
-		userId: string,
-		conversationId: string,
-		input: { callId: string; video: boolean; outcome: "ended" | "declined" | "missed" | "failed"; durationSeconds?: number },
-	): Promise<{ message: ChatMessage | null }> {
+	async logCall(userId: string, conversationId: string, input: { callId: string; video: boolean; outcome: "ended" | "declined" | "missed" | "failed"; durationSeconds?: number }): Promise<{ message: ChatMessage | null }> {
 		await this.assertMember(userId, conversationId);
 		const now = Date.now();
 		for (const [id, at] of this.loggedCallIds) {
@@ -939,6 +924,11 @@ export class ChatService {
 			out[username] = entry.status;
 		}
 		return out;
+	}
+
+	async isChatEnabled(): Promise<boolean> {
+		const setting = await this.dataSource.getRepository(Setting).findOne({ select: { value: true }, where: { key: "chat_enabled" } });
+		return setting?.value !== false;
 	}
 
 	async encryptionStatus(): Promise<{ enabled: boolean; supported: boolean; allowUserDowngrade: boolean }> {

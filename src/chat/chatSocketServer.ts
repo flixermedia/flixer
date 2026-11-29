@@ -98,6 +98,13 @@ export class ChatSocketServer {
 	private async sendAuthenticated(ws: WebSocket, connection: Connection, event: unknown): Promise<void> {
 		if (await this.revalidate(ws, connection)) {
 			this.send(ws, event);
+			const kind = (event as { type?: string } | null)?.type;
+			if (connection.userId && (kind === "message" || kind === "changed" || kind === "deleted") && typeof this.chat.unreadCount === "function") {
+				const count = await this.chat.unreadCount(connection.userId).catch(() => undefined);
+				if (typeof count === "number") {
+					this.send(ws, { type: "unread", count });
+				}
+			}
 		}
 	}
 
@@ -233,7 +240,8 @@ export class ChatSocketServer {
 			ws.close(CLOSE_UNAUTHORIZED, "Sign in to receive messages");
 			return;
 		}
-		this.send(ws, { type: "ready", presence: this.presenceSnapshot() });
+		const unreadCount = typeof this.chat.unreadCount === "function" ? await this.chat.unreadCount(connection.userId).catch(() => undefined) : undefined;
+		this.send(ws, { type: "ready", presence: this.presenceSnapshot(), ...(typeof unreadCount === "number" ? { unreadCount } : {}) });
 		if (connection.username) {
 			this.broadcastPresence(connection.username, this.userPresence(connection.username));
 		}

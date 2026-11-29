@@ -21,20 +21,13 @@ export class CloudController {
 	}
 
 	@Post("/connect/start")
-	async startConnect(
-		@BodyParams("redirectUri") redirectUri: string,
-		@HeaderParams("authorization") authorization?: string,
-	) {
+	async startConnect(@BodyParams("redirectUri") redirectUri: string, @HeaderParams("authorization") authorization?: string) {
 		await this.authService.requireAdminSession(authorization);
 		return this.cloudEntitlements.startOAuthConnect(redirectUri ?? "");
 	}
 
 	@Post("/connect/callback")
-	async completeConnect(
-		@BodyParams("code") code: string,
-		@BodyParams("state") state: string,
-		@HeaderParams("authorization") authorization?: string,
-	) {
+	async completeConnect(@BodyParams("code") code: string, @BodyParams("state") state: string, @HeaderParams("authorization") authorization?: string) {
 		await this.authService.requireAdminSession(authorization);
 		return this.cloudEntitlements.completeOAuthCallback(code ?? "", state ?? "");
 	}
@@ -52,10 +45,7 @@ export class CloudController {
 	}
 
 	@Post("/settings")
-	async updateSettings(
-		@BodyParams("autoSyncEnabled") autoSyncEnabled: boolean,
-		@HeaderParams("authorization") authorization?: string,
-	) {
+	async updateSettings(@BodyParams("autoSyncEnabled") autoSyncEnabled: boolean, @HeaderParams("authorization") authorization?: string) {
 		await this.authService.requireAdminSession(authorization);
 		return this.cloudEntitlements.setAutoSyncEnabled(autoSyncEnabled);
 	}

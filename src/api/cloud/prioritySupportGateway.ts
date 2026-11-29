@@ -5,13 +5,7 @@ import { PlatformApplication } from "@tsed/platform-http";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { AuthService } from "../auth/authService.js";
 import { CLOSE_UNAUTHORIZED, closeCodeFor } from "../../utils/socketCloseCodes.js";
-import {
-	PrioritySupportService,
-	type SupportChatAttachment,
-	type SupportChatMessage,
-	type SupportChatState,
-	type SupportRealtimeConfig,
-} from "./prioritySupportService.js";
+import { PrioritySupportService, type SupportChatAttachment, type SupportChatMessage, type SupportChatState, type SupportRealtimeConfig } from "./prioritySupportService.js";
 
 export const PRIORITY_SUPPORT_WS_PATH = "/api/cloud/support/live";
 
@@ -136,11 +130,7 @@ export class PrioritySupportGateway {
 		}
 	}
 
-	broadcastMessage(
-		room: { rid: string; open: boolean } | null,
-		message: SupportChatMessage,
-		realtime?: SupportRealtimeConfig | null,
-	): void {
+	broadcastMessage(room: { rid: string; open: boolean } | null, message: SupportChatMessage, realtime?: SupportRealtimeConfig | null): void {
 		if (room) {
 			this.currentRoom = room;
 		}
@@ -173,11 +163,7 @@ export class PrioritySupportGateway {
 		const rawAttachments = Array.isArray(raw.attachments) ? (raw.attachments as Record<string, unknown>[]) : [];
 		const attachments: SupportChatAttachment[] = [];
 		for (const att of rawAttachments) {
-			const rawUrl = typeof att.image_url === "string"
-				? att.image_url
-				: typeof att.title_link === "string"
-					? att.title_link
-					: "";
+			const rawUrl = typeof att.image_url === "string" ? att.image_url : typeof att.title_link === "string" ? att.title_link : "";
 			if (!rawUrl.trim()) continue;
 			attachments.push({
 				name: typeof att.title === "string" && att.title.trim() ? att.title : "attachment",
@@ -236,10 +222,7 @@ export class PrioritySupportGateway {
 		if (!realtime || this.authenticatedCount() === 0) {
 			return;
 		}
-		const sameTarget = this.upstreamConfig
-			&& this.upstreamConfig.wsUrl === realtime.wsUrl
-			&& this.upstreamConfig.rid === realtime.rid
-			&& this.upstreamConfig.visitorToken === realtime.visitorToken;
+		const sameTarget = this.upstreamConfig && this.upstreamConfig.wsUrl === realtime.wsUrl && this.upstreamConfig.rid === realtime.rid && this.upstreamConfig.visitorToken === realtime.visitorToken;
 		if (sameTarget && this.upstreamWs && (this.upstreamWs.readyState === WebSocket.OPEN || this.upstreamWs.readyState === WebSocket.CONNECTING)) {
 			return;
 		}
@@ -277,12 +260,14 @@ export class PrioritySupportGateway {
 			}
 
 			if (msg.msg === "connected") {
-				ws.send(JSON.stringify({
-					msg: "sub",
-					id: "livechat-room-sub",
-					name: "stream-room-messages",
-					params: [config.rid, { useCollection: false, args: [{ visitorToken: config.visitorToken }] }],
-				}));
+				ws.send(
+					JSON.stringify({
+						msg: "sub",
+						id: "livechat-room-sub",
+						name: "stream-room-messages",
+						params: [config.rid, { useCollection: false, args: [{ visitorToken: config.visitorToken }] }],
+					}),
+				);
 				return;
 			}
 
@@ -368,12 +353,7 @@ export class PrioritySupportGateway {
 		}
 	}
 
-	private async handleClientMessage(
-		ws: WebSocket,
-		conn: SupportConnection,
-		raw: RawData,
-		authTimer: NodeJS.Timeout,
-	): Promise<void> {
+	private async handleClientMessage(ws: WebSocket, conn: SupportConnection, raw: RawData, authTimer: NodeJS.Timeout): Promise<void> {
 		let msg: { type?: unknown; token?: unknown; message?: unknown };
 		try {
 			msg = JSON.parse(raw.toString()) as { type?: unknown; token?: unknown; message?: unknown };

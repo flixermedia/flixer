@@ -7,11 +7,7 @@ const CONTEXT = "flixer:cloud:v1";
 const AAD = Buffer.from(CONTEXT);
 const OAUTH_STATE_TTL_MS = 15 * 60 * 1000;
 
-export const PINNED_CLOUD_PUBLIC_KEY_PEM = [
-	"-----BEGIN PUBLIC KEY-----",
-	"MCowBQYDK2VwAyEAuKrvT9RXClZX2qOt7mnC5pSon2fOBKXeInN4JYz8ers=",
-	"-----END PUBLIC KEY-----",
-].join("\n");
+export const PINNED_CLOUD_PUBLIC_KEY_PEM = ["-----BEGIN PUBLIC KEY-----", "MCowBQYDK2VwAyEAuKrvT9RXClZX2qOt7mnC5pSon2fOBKXeInN4JYz8ers=", "-----END PUBLIC KEY-----"].join("\n");
 
 export const PINNED_CLOUD_PUBLIC_KEYS: Record<string, string> = {
 	v1: PINNED_CLOUD_PUBLIC_KEY_PEM,
@@ -36,36 +32,37 @@ export interface CloudOAuthStatePayload {
 }
 
 export function createPkcePair(): { codeVerifier: string; codeChallenge: string } {
+
 	const codeVerifier = randomBytes(32).toString("base64url");
 	const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
 	return { codeVerifier, codeChallenge };
+
 }
 
 export function sealCloudOAuthState(codeVerifier: string, redirectUri: string, now = Date.now()): string {
+
 	const payload: CloudOAuthStatePayload = {
 		v: codeVerifier,
 		r: redirectUri,
 		e: now + OAUTH_STATE_TTL_MS,
 	};
 	return encryptCloudSecret(JSON.stringify(payload));
+
 }
 
 export function unsealCloudOAuthState(state: string, now = Date.now()): CloudOAuthStatePayload | null {
+
 	try {
 		const raw = decryptCloudSecret(state);
 		const parsed = JSON.parse(raw) as Partial<CloudOAuthStatePayload>;
-		if (
-			typeof parsed.v !== "string"
-			|| typeof parsed.r !== "string"
-			|| typeof parsed.e !== "number"
-			|| parsed.e < now
-		) {
+		if (typeof parsed.v !== "string" || typeof parsed.r !== "string" || typeof parsed.e !== "number" || parsed.e < now) {
 			return null;
 		}
 		return { v: parsed.v, r: parsed.r, e: parsed.e };
 	} catch {
 		return null;
 	}
+
 }
 
 export interface VerifiedEntitlementsPayload {
@@ -91,6 +88,7 @@ export function verifyEntitlementsToken(
 		nowSeconds?: number;
 	} = {},
 ): VerifiedEntitlementsPayload {
+
 	if (typeof token !== "string" || !token) {
 		throw new Error("Missing Flixer Cloud entitlement signature.");
 	}
@@ -153,4 +151,5 @@ export function verifyEntitlementsToken(
 	}
 
 	return payload as VerifiedEntitlementsPayload;
+
 }

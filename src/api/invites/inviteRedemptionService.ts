@@ -177,24 +177,21 @@ export class InviteRedemptionService {
 	}
 
 	private async linkPlexForUser(user: User, invitation: Invitation, plexEmail: string, plexUserToken: string): Promise<RedemptionResult> {
-		const usage = (await this.findExistingUsage(user.id, invitation)) ?? this.dataSource.getRepository(InvitationUsage).create({
-			id: randomUUID(),
-			invitationId: invitation.id,
-			userId: user.id,
-			username: user.username,
-			status: "completed",
-			expiresAt: invitation.userExpiresInDays === null ? null : new Date(Date.now() + invitation.userExpiresInDays * 24 * 60 * 60 * 1000),
-		});
+		const usage =
+			(await this.findExistingUsage(user.id, invitation)) ??
+			this.dataSource.getRepository(InvitationUsage).create({
+				id: randomUUID(),
+				invitationId: invitation.id,
+				userId: user.id,
+				username: user.username,
+				status: "completed",
+				expiresAt: invitation.userExpiresInDays === null ? null : new Date(Date.now() + invitation.userExpiresInDays * 24 * 60 * 60 * 1000),
+			});
 		if (!usage.createdAt) {
 			await this.dataSource.getRepository(InvitationUsage).save(usage);
 		}
 		const verificationRequired = !invitation.skipEmailVerification && (await this.auth.isEmailVerificationRequired()) && !user.emailVerifiedAt;
-		const { primary, linkedResults } = await this.fulfillment.fulfillAll(
-			usage,
-			invitation,
-			{ password: "", email: plexEmail || user.email || "", plexUserToken },
-			{ requireVerification: verificationRequired, toleratePartialFailure: true },
-		);
+		const { primary, linkedResults } = await this.fulfillment.fulfillAll(usage, invitation, { password: "", email: plexEmail || user.email || "", plexUserToken }, { requireVerification: verificationRequired, toleratePartialFailure: true });
 		const destination = buildInviteDestination(invitation, Boolean(primary?.invitedEmail && !primary.inviteAccepted));
 		const authResult = await this.auth.issueAuthResult(user);
 		return {
@@ -436,12 +433,7 @@ export class InviteRedemptionService {
 			let linkedServices: LinkedServiceOutcome[] | undefined;
 			const skipPlex = this.hasPlexTarget(invitation) && this.hasNonPlexServices(invitation) && !plexUserToken;
 			if (!collectPayment) {
-				const fulfilled = await this.fulfillment.fulfillAll(
-					usage,
-					invitation,
-					{ password: request.password, email: user.email ?? request.email, ...(plexUserToken ? { plexUserToken } : {}) },
-					{ requireVerification: verificationRequired, skipPlex },
-				);
+				const fulfilled = await this.fulfillment.fulfillAll(usage, invitation, { password: request.password, email: user.email ?? request.email, ...(plexUserToken ? { plexUserToken } : {}) }, { requireVerification: verificationRequired, skipPlex });
 				linkedServices = fulfilled.linkedResults;
 				invitedByEmail = Boolean(fulfilled.primary?.invitedEmail && !fulfilled.primary.inviteAccepted);
 			}

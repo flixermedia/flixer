@@ -1,59 +1,12 @@
 import type { MigrationInterface, QueryRunner } from "typeorm";
 
-const PUBLIC_READ_ADMIN_WRITE_TABLES = [
-	"media_libraries",
-	"media_items",
-	"media_credits",
-	"media_segments",
-	"media_source_groups",
-	"person_profiles",
-	"guide_sources",
-	"guide_programmes",
-	"themes",
-	"theme_versions",
-	"advertisements",
-	"advertisement_settings",
-	"payment_products",
-	"payment_plans",
-	"payment_coupons",
-	"external_oauth_providers",
-	"push_keys",
-] as const;
+const PUBLIC_READ_ADMIN_WRITE_TABLES = ["media_libraries", "media_items", "media_credits", "media_segments", "media_source_groups", "person_profiles", "guide_sources", "guide_programmes", "themes", "theme_versions", "advertisements", "advertisement_settings", "payment_products", "payment_plans", "payment_coupons", "external_oauth_providers", "push_keys"] as const;
 
-const ADMIN_ONLY_TABLES = [
-	"settings",
-	"user_webhook_config",
-	"guide_settings",
-	"mail_domains",
-	"mail_server_settings",
-	"network_shares",
-	"request_services",
-	"invitations",
-	"invitation_usages",
-	"invite_servers",
-	"payment_config",
-	"payment_events",
-	"plugin_repositories",
-	"plugin_installations",
-	"plugin_secrets",
-	"plugin_storage",
-	"plugin_update_history",
-	"media_organization_settings",
-	"media_organization_plans",
-	"media_organization_plan_audit",
-	"media_search_outbox",
-	"media_search_lyrics",
-	"oidc_clients",
-	"oidc_artifacts",
-	"oidc_config",
-	"passkey_challenges",
-	"native_passkey_handoffs",
-	"external_auth_flows",
-	"quick_connect_requests",
-] as const;
+const ADMIN_ONLY_TABLES = ["settings", "user_webhook_config", "guide_settings", "mail_domains", "mail_server_settings", "network_shares", "request_services", "invitations", "invitation_usages", "invite_servers", "payment_config", "payment_events", "plugin_repositories", "plugin_installations", "plugin_secrets", "plugin_storage", "plugin_update_history", "media_organization_settings", "media_organization_plans", "media_organization_plan_audit", "media_search_outbox", "media_search_lyrics", "oidc_clients", "oidc_artifacts", "oidc_config", "passkey_challenges", "native_passkey_handoffs", "external_auth_flows", "quick_connect_requests"] as const;
 
 /** Enables RLS on catalog/reference, users, and admin/system tables. */
 export class EnableCatalogAndAdminRls1798300000046 implements MigrationInterface {
+
 	name = "EnableCatalogAndAdminRls1798300000046";
 
 	async up(queryRunner: QueryRunner): Promise<void> {

@@ -1,5 +1,5 @@
 import { Inject, Injectable } from "@tsed/di";
-import { BadRequest, NotFound } from "@tsed/exceptions";
+import { BadRequest, Forbidden, NotFound } from "@tsed/exceptions";
 import { createCipheriv, createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
 import { extname, join, relative, sep } from "node:path";
@@ -37,6 +37,14 @@ export interface SampleVideo {
 	directPlay: boolean;
 }
 
+export interface AudioAnalysis {
+	trackGainDb?: number;
+	trackPeak?: number;
+	albumGainDb?: number;
+	albumPeak?: number;
+	lufs?: number;
+}
+
 export interface PlaybackInfo {
 	playSessionId: string;
 	mediaSource: SampleVideo & {
@@ -44,6 +52,7 @@ export interface PlaybackInfo {
 		streamUrl: string;
 	};
 	expiresAt: string;
+	audioAnalysis?: AudioAnalysis;
 }
 
 interface SampleEntry extends SampleVideo {
@@ -52,6 +61,29 @@ interface SampleEntry extends SampleVideo {
 }
 
 const base64Url = (value: Buffer | string) => Buffer.from(value).toString("base64url");
+
+function finiteNumber(value: unknown): number | undefined {
+
+	const num = Number(value);
+	return typeof value !== "boolean" && value !== null && value !== undefined && Number.isFinite(num) ? num : undefined;
+
+}
+
+function extractAudioAnalysis(item: MediaItem): AudioAnalysis | undefined {
+
+	const tech = item.technical ?? {};
+	const meta = item.metadata ?? {};
+	const rg = (tech.replayGain ?? meta.replayGain ?? {}) as Record<string, unknown>;
+	const analysis: AudioAnalysis = {
+		trackGainDb: finiteNumber(rg.trackGainDb ?? tech.trackGainDb ?? meta.replaygain_track_gain),
+		trackPeak: finiteNumber(rg.trackPeak ?? tech.trackPeak ?? meta.replaygain_track_peak),
+		albumGainDb: finiteNumber(rg.albumGainDb ?? tech.albumGainDb ?? meta.replaygain_album_gain),
+		albumPeak: finiteNumber(rg.albumPeak ?? tech.albumPeak ?? meta.replaygain_album_peak),
+		lufs: finiteNumber(tech.lufs ?? tech.integratedLufs ?? meta.lufs),
+	};
+	return Object.values(analysis).some((v) => v !== undefined) ? analysis : undefined;
+
+}
 
 /**
  * Issues streamer tokens for the videos found in the media libraries. The streamer learns the
@@ -132,7 +164,7 @@ export class PlaybackService {
 	}
 
 	/** Playback for an indexed media item, using the root and path the indexer recorded for its file. */
-	async createItemPlaybackInfo(itemId: string, authorization?: string): Promise<PlaybackInfo & { title: string; itemType: MediaItemType; nextEpisode: NextEpisode | null; advertisements: { id: string; name: string; targetUrl: string; atSeconds: number; skipAfterSeconds: number | null; streamUrl: string }[] } & ItemSegments> {
+	async createItemPlaybackInfo(itemId: string, authorization?: string): Promise<PlaybackInfo & { title: string; itemType: MediaItemType; audioAnalysis?: AudioAnalysis; nextEpisode: NextEpisode | null; advertisements: { id: string; name: string; targetUrl: string; atSeconds: number; skipAfterSeconds: number | null; streamUrl: string }[] } & ItemSegments> {
 		const policy = await this.access.resolve(authorization);
 		const user = { id: policy.userId };
 		const item = await this.dataSource.getRepository(MediaItem).findOneBy({ id: itemId });
@@ -170,6 +202,7 @@ export class PlaybackService {
 			...info,
 			title: item.title,
 			itemType: item.type,
+			audioAnalysis: item.type === "track" ? extractAudioAnalysis(item) : undefined,
 			nextEpisode: await this.visibleNext(policy, await this.findNextEpisode(item)),
 			advertisements: ads.map(({ ad, atSeconds }) => ({
 				id: ad.id,
@@ -212,6 +245,27 @@ export class PlaybackService {
 					episodeNumber: episode.episodeNumber,
 				})),
 		);
+	}
+
+	/** Download playback info for an indexed media item, enforcing download permissions. */
+	async createItemDownloadInfo(itemId: string, authorization?: string) {
+		const policy = await this.access.resolve(authorization);
+		if (!(await this.downloadAllowed(policy.userId))) {
+			throw new Forbidden("Downloads are disabled for your account.");
+		}
+		const info = await this.createItemPlaybackInfo(itemId, authorization);
+		return { ...info, canDownload: true };
+	}
+
+	/** Whether this user may download media items for offline playback. */
+	async downloadAllowed(userId: string): Promise<boolean> {
+		const user = await this.dataSource.getRepository(User).findOneBy({ id: userId });
+		if (user?.downloadAccess === "allow") return true;
+		if (user?.downloadAccess === "deny") return false;
+		const policy = (await this.dataSource.getRepository(Setting).findOneBy({ key: "downloads_access" }))?.value;
+		if (policy === "nobody") return false;
+		if (policy === "admins") return user?.role === "admin";
+		return true;
 	}
 
 	/** Whether this user may be sent the original file bytes (direct play) rather than a transcode or encrypted HLS. */

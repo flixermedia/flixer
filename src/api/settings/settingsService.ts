@@ -109,6 +109,9 @@ export class SettingsService {
 		if (APPEARANCE_SETTING_KEYS.includes(key)) {
 			throw new BadRequest("Theme settings are managed from the appearance page.");
 		}
+		if (key === "chat_enabled" && typeof request.value !== "boolean") {
+			throw new BadRequest("The chat_enabled setting must be a boolean.");
+		}
 		if (key === "chat_e2ee_enabled") {
 			if (typeof request.value !== "boolean") {
 				throw new BadRequest("The chat_e2ee_enabled setting must be a boolean.");

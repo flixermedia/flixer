@@ -5,14 +5,7 @@ import { DataSource } from "typeorm";
 import { appConfig } from "../../config/store/appConfig.js";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
 import { Setting } from "../../entities/setting.entity.js";
-import {
-	createPkcePair,
-	decryptCloudSecret,
-	encryptCloudSecret,
-	sealCloudOAuthState,
-	unsealCloudOAuthState,
-	verifyEntitlementsToken,
-} from "./cloudSecrets.js";
+import { createPkcePair, decryptCloudSecret, encryptCloudSecret, sealCloudOAuthState, unsealCloudOAuthState, verifyEntitlementsToken } from "./cloudSecrets.js";
 import type { CloudAccount, CloudEntitlementStatus, CloudPlan, StoredCloudLinkState } from "./cloudTypes.js";
 
 const CLOUD_LINK_SETTING = "cloud_link_state";
@@ -40,6 +33,7 @@ interface EntitlementsResponse {
 }
 
 function normalizeCloudBaseUrl(raw: string): string {
+
 	const cleaned = raw.replace(/\/+$/, "");
 	if (process.env.NODE_ENV === "production") {
 		const parsed = new URL(cleaned);
@@ -49,9 +43,11 @@ function normalizeCloudBaseUrl(raw: string): string {
 		}
 	}
 	return cleaned;
+
 }
 
 function validateRedirectUri(raw: string): string {
+
 	let url: URL;
 	try {
 		url = new URL(raw);
@@ -65,6 +61,7 @@ function validateRedirectUri(raw: string): string {
 		throw new BadRequest("redirectUri must not contain credentials or a hash.");
 	}
 	return url.toString();
+
 }
 
 @Injectable()
@@ -194,11 +191,7 @@ export class CloudEntitlementService {
 	}
 
 	async getStatus(): Promise<CloudEntitlementStatus> {
-		const [stored, autoSyncEnabled, instanceId] = await Promise.all([
-			this.getSetting<StoredCloudLinkState>(CLOUD_LINK_SETTING),
-			this.isAutoSyncEnabled(),
-			this.getSetting<string>(CLOUD_INSTANCE_ID_SETTING),
-		]);
+		const [stored, autoSyncEnabled, instanceId] = await Promise.all([this.getSetting<StoredCloudLinkState>(CLOUD_LINK_SETTING), this.isAutoSyncEnabled(), this.getSetting<string>(CLOUD_INSTANCE_ID_SETTING)]);
 		return this.toPublicStatus(stored, autoSyncEnabled, instanceId);
 	}
 
@@ -277,10 +270,7 @@ export class CloudEntitlementService {
 		const { codeVerifier, codeChallenge } = createPkcePair();
 		const state = sealCloudOAuthState(codeVerifier, redirectUri);
 
-		const [serverName, instanceId] = await Promise.all([
-			this.getSetting<string>("server_name"),
-			this.getOrCreateInstanceId(),
-		]);
+		const [serverName, instanceId] = await Promise.all([this.getSetting<string>("server_name"), this.getOrCreateInstanceId()]);
 
 		const authorizeUrl = new URL(`${this.getCloudWebUrl()}/oauth/authorize`);
 		authorizeUrl.searchParams.set("client_id", OAUTH_CLIENT_ID);

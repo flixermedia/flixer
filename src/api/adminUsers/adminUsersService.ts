@@ -35,6 +35,7 @@ export interface AdminUser {
 	role: UserRole;
 	disabled: boolean;
 	originalAccess: OriginalAccess;
+	downloadAccess: OriginalAccess;
 	passkeys: number;
 	activeSessions: number;
 	lastActiveAt: Date | null;
@@ -145,6 +146,9 @@ export class AdminUsersService {
 
 		if (request.originalAccess !== undefined) {
 			user.originalAccess = request.originalAccess;
+		}
+		if (request.downloadAccess !== undefined) {
+			user.downloadAccess = request.downloadAccess;
 		}
 
 		let revokeSessions = false;
@@ -273,6 +277,7 @@ export class AdminUsersService {
 			role: user.role,
 			disabled: user.disabledAt !== null,
 			originalAccess: user.originalAccess,
+			downloadAccess: user.downloadAccess,
 			passkeys: stats.passkeys,
 			activeSessions: stats.activeSessions,
 			lastActiveAt: stats.lastActiveAt,

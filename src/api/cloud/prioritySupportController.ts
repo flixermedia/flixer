@@ -30,11 +30,7 @@ export class PrioritySupportController {
 	}
 
 	@Get("/attachment")
-	async attachment(
-		@QueryParams("path") path: string,
-		@HeaderParams("authorization") authorization: string | undefined,
-		@Context() ctx: PlatformContext,
-	) {
+	async attachment(@QueryParams("path") path: string, @HeaderParams("authorization") authorization: string | undefined, @Context() ctx: PlatformContext) {
 		await this.authService.requireAdmin(authorization);
 		const { buffer, contentType } = await this.prioritySupport.getAttachment(path ?? "");
 		ctx.response.setHeader("content-type", contentType);
@@ -43,16 +39,9 @@ export class PrioritySupportController {
 	}
 
 	@Post("/messages")
-	async sendMessage(
-		@BodyParams("message") message?: string,
-		@BodyParams("attachment") attachment?: SupportChatAttachmentInput,
-		@HeaderParams("authorization") authorization?: string,
-	) {
+	async sendMessage(@BodyParams("message") message?: string, @BodyParams("attachment") attachment?: SupportChatAttachmentInput, @HeaderParams("authorization") authorization?: string) {
 		await this.authService.requireAdminSession(authorization);
-		const result = await this.prioritySupport.sendMessage(
-			message ?? "",
-			attachment?.dataUrl ? { dataUrl: attachment.dataUrl, name: attachment.name } : undefined,
-		);
+		const result = await this.prioritySupport.sendMessage(message ?? "", attachment?.dataUrl ? { dataUrl: attachment.dataUrl, name: attachment.name } : undefined);
 		this.gateway.broadcastMessage(result.room, result.message, result.realtime);
 		return result;
 	}
@@ -72,40 +61,25 @@ export class PrioritySupportController {
 	}
 
 	@Get("/tickets/:ticketId")
-	async getTicket(
-		@PathParams("ticketId") ticketId: string,
-		@HeaderParams("authorization") authorization?: string,
-	) {
+	async getTicket(@PathParams("ticketId") ticketId: string, @HeaderParams("authorization") authorization?: string) {
 		const session = await this.authService.requireAdmin(authorization);
 		return this.prioritySupport.getTicket(ticketId, session.user.id);
 	}
 
 	@Post("/tickets")
-	async createTicket(
-		@BodyParams("subject") subject?: string,
-		@BodyParams("message") message?: string,
-		@BodyParams("category") category?: string,
-		@HeaderParams("authorization") authorization?: string,
-	) {
+	async createTicket(@BodyParams("subject") subject?: string, @BodyParams("message") message?: string, @BodyParams("category") category?: string, @HeaderParams("authorization") authorization?: string) {
 		const session = await this.authService.requireAdminSession(authorization);
 		return this.prioritySupport.createTicket(subject ?? "", message ?? "", category, session.user.id);
 	}
 
 	@Post("/tickets/:ticketId/reply")
-	async replyTicket(
-		@PathParams("ticketId") ticketId: string,
-		@BodyParams("message") message?: string,
-		@HeaderParams("authorization") authorization?: string,
-	) {
+	async replyTicket(@PathParams("ticketId") ticketId: string, @BodyParams("message") message?: string, @HeaderParams("authorization") authorization?: string) {
 		await this.authService.requireAdminSession(authorization);
 		return this.prioritySupport.replyTicket(ticketId, message ?? "");
 	}
 
 	@Delete("/tickets/:ticketId")
-	async deleteTicket(
-		@PathParams("ticketId") ticketId: string,
-		@HeaderParams("authorization") authorization?: string,
-	) {
+	async deleteTicket(@PathParams("ticketId") ticketId: string, @HeaderParams("authorization") authorization?: string) {
 		await this.authService.requireAdminSession(authorization);
 		return this.prioritySupport.deleteTicket(ticketId);
 	}

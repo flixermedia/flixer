@@ -82,15 +82,7 @@ const NOTIFICATION_CATEGORIES = ["message", "new_media", "request", "system", "a
 const isNotificationPreferences = (value: unknown): value is NotificationPreferences => {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
 	const obj = value as Record<string, unknown>;
-	if (
-		typeof obj.chatChime !== "boolean" ||
-		typeof obj.chatChimeWhileOpen !== "boolean" ||
-		typeof obj.chatToasts !== "boolean" ||
-		typeof obj.pushEnabled !== "boolean" ||
-		typeof obj.categories !== "object" ||
-		obj.categories === null ||
-		Array.isArray(obj.categories)
-	) {
+	if (typeof obj.chatChime !== "boolean" || typeof obj.chatChimeWhileOpen !== "boolean" || typeof obj.chatToasts !== "boolean" || typeof obj.pushEnabled !== "boolean" || typeof obj.categories !== "object" || obj.categories === null || Array.isArray(obj.categories)) {
 		return false;
 	}
 	const cats = obj.categories as Record<string, unknown>;
