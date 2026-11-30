@@ -132,10 +132,17 @@ as_root mkdir -p \
     "$DATA_PATH/mounts" "$DATA_PATH/backups" "$DATA_PATH/plugins" \
     "$DATA_PATH/mail" "$DATA_PATH/emails" "$DATA_PATH/app-logs" \
     "$DATA_PATH/logs/logger" "$DATA_PATH/ai/models" "$DATA_PATH/nginx" \
-    "$DATA_PATH/updater-state" "$DATA_PATH/meilisearch" "$MEDIA_PATH" /etc/flixer /run/flixer-secrets /run/flixer-secrets/logger
+    "$DATA_PATH/updater-state" "$DATA_PATH/meilisearch" /etc/flixer /run/flixer-secrets /run/flixer-secrets/logger
+[ -d "$MEDIA_PATH" ] || as_root mkdir -p "$MEDIA_PATH"
 
 if id flixer >/dev/null 2>&1; then
-    as_root chown -R flixer:flixer "$DATA_PATH" /run/flixer-secrets
+    as_root chown flixer:flixer "$DATA_PATH" "$DATA_PATH/mounts"
+    as_root chown -R flixer:flixer \
+        "$DATA_PATH/advertisements" "$DATA_PATH/avatars" "$DATA_PATH/config" \
+        "$DATA_PATH/cache" "$DATA_PATH/backups" "$DATA_PATH/plugins" \
+        "$DATA_PATH/mail" "$DATA_PATH/emails" "$DATA_PATH/app-logs" \
+        "$DATA_PATH/logs" "$DATA_PATH/ai" "$DATA_PATH/nginx" \
+        "$DATA_PATH/updater-state" "$DATA_PATH/meilisearch" /run/flixer-secrets
 fi
 as_root chmod 0700 "$DATA_PATH/logs/logger"
 
