@@ -283,10 +283,26 @@ if $START; then
     if ! $DRY_RUN; then
         as_root mkdir -p /etc/systemd/system/flixer-api.service.d
         printf '[Service]\nEnvironment=PORT=8081\n' | as_root tee /etc/systemd/system/flixer-api.service.d/port.conf >/dev/null
+        if [ ! -f /lib/systemd/system/flixer-secrets.service ] && [ ! -f /etc/systemd/system/flixer-secrets.service ]; then
+            cat <<'EOF' | as_root tee /etc/systemd/system/flixer-secrets.service >/dev/null
+[Unit]
+Description=Populate Flixer runtime secrets in /run/flixer-secrets
+After=systemd-tmpfiles-setup.service
+Before=flixer-logger.service flixer-api.service flixer-streamer.service flixer-indexer.service flixer-updater.service meilisearch.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'mkdir -p /run/flixer-secrets/logger && chown -R flixer:flixer /run/flixer-secrets && if [ -s /etc/flixer/app-secret ]; then cp /etc/flixer/app-secret /run/flixer-secrets/app-secret && chown flixer:flixer /run/flixer-secrets/app-secret && chmod 0640 /run/flixer-secrets/app-secret; fi && if [ -s /var/lib/flixer/logs/logger/tls.crt ]; then cp /var/lib/flixer/logs/logger/tls.crt /run/flixer-secrets/logger-ca.crt && chmod 0644 /run/flixer-secrets/logger-ca.crt; fi'
+
+[Install]
+WantedBy=multi-user.target
+EOF
+        fi
     fi
     info "Enabling and starting Flixer systemd services"
     SERVICES=(redis-server)
-    if [ -f /lib/systemd/system/flixer-secrets.service ]; then
+    if [ -f /lib/systemd/system/flixer-secrets.service ] || [ -f /etc/systemd/system/flixer-secrets.service ]; then
         SERVICES+=(flixer-secrets)
     fi
     SERVICES+=(meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater)
