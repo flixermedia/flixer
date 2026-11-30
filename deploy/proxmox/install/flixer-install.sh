@@ -61,7 +61,7 @@ $STD apt-get update
 msg_ok "Configured Flixer APT Repository"
 
 EXTRA_PKGS=()
-if [ "${FLIXER_WITH_AI:-false}" = "true" ]; then
+if [ "${FLIXER_WITH_AI:-true}" = "true" ]; then
   EXTRA_PKGS+=(flixer-ai)
 fi
 
@@ -161,7 +161,7 @@ fi
 
 systemctl daemon-reload
 systemctl enable -q --now flixer-secrets meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater
-if [ "${FLIXER_WITH_AI:-false}" = "true" ]; then
+if [ "${FLIXER_WITH_AI:-true}" = "true" ]; then
   systemctl enable -q --now flixer-ai
 fi
 msg_ok "Configured Flixer"

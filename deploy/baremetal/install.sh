@@ -7,8 +7,8 @@
 # Options:
 #   --fresh            reset existing configuration/environment (requires --yes or prompt)
 #   --update           update all Flixer packages via apt without overwriting configuration
-#   --with-ai          install the optional flixer-ai package
-#   --no-ai            skip flixer-ai (default)
+#   --with-ai          install the optional flixer-ai package (default)
+#   --no-ai            skip flixer-ai
 #   --port <port>      HTTP port for Nginx (default 80)
 #   --data <path>      data folder (default /var/lib/flixer)
 #   --media <path>     media folder (default /var/lib/flixer/media)
@@ -23,7 +23,7 @@ APT_URL="${FLIXER_APT_URL:-https://apt.flixer.dev}"
 DATA_PATH="${FLIXER_DATA_PATH:-/var/lib/flixer}"
 MEDIA_PATH="${FLIXER_MEDIA_PATH:-/var/lib/flixer/media}"
 HTTP_PORT="${FLIXER_HTTP_PORT:-80}"
-WITH_AI=false
+WITH_AI=true
 MODE=install
 ASSUME_YES=false
 DRY_RUN=false
@@ -82,7 +82,7 @@ if [ "$MODE" = "update" ]; then
     info "Updating Flixer packages via apt"
     as_root apt-get update -qq
     PKGS=(flixer flixer-web flixer-streamer flixer-indexer flixer-logger flixer-updater)
-    if dpkg -s flixer-ai >/dev/null 2>&1 || $WITH_AI; then
+    if dpkg -s flixer-ai >/dev/null 2>&1; then
         PKGS+=(flixer-ai)
     fi
     as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade "${PKGS[@]}"

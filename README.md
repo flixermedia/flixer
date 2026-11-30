@@ -75,7 +75,7 @@ from `apt.flixer.dev`:
 curl -fsSL https://raw.githubusercontent.com/flixermedia/flixer/main/deploy/baremetal/install.sh | sudo bash
 ```
 
-Pass `--with-ai` to include the optional `flixer-ai` package, or `--update` to
+Pass `--no-ai` to skip the `flixer-ai` package, or `--update` to
 upgrade all Flixer packages via `apt`.
 
 ### Proxmox VE / Incus LXC

@@ -47,7 +47,7 @@ jobs:
 
             - name: Verify systemd services and HTTP health
               run: |
-                  for svc in postgresql redis-server nginx meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater; do
+                  for svc in postgresql redis-server nginx meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater flixer-ai; do
                     echo "Checking $svc..."
                     ok=false
                     for i in $(seq 1 15); do
