@@ -136,6 +136,15 @@ as_root mkdir -p \
 [ -d "$MEDIA_PATH" ] || as_root mkdir -p "$MEDIA_PATH"
 
 if id flixer >/dev/null 2>&1; then
+    if ! getent group 1000 >/dev/null 2>&1; then
+        as_root groupadd --gid 1000 node || true
+    fi
+    if ! $DRY_RUN; then
+        GID1000_GROUP="$(getent group 1000 | cut -d: -f1 || true)"
+        if [ -n "$GID1000_GROUP" ]; then
+            as_root usermod -aG "$GID1000_GROUP" flixer || true
+        fi
+    fi
     as_root chown flixer:flixer "$DATA_PATH" "$DATA_PATH/mounts"
     as_root chown -R flixer:flixer \
         "$DATA_PATH/advertisements" "$DATA_PATH/avatars" "$DATA_PATH/config" \

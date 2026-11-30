@@ -105,6 +105,13 @@ fi
 if ! getent passwd flixer >/dev/null 2>&1; then
     useradd --system --gid flixer --home-dir /var/lib/flixer --shell /usr/sbin/nologin flixer
 fi
+if ! getent group 1000 >/dev/null 2>&1; then
+    groupadd --gid 1000 node || true
+fi
+GID1000_GROUP="$(getent group 1000 | cut -d: -f1)"
+if [ -n "$GID1000_GROUP" ]; then
+    usermod -aG "$GID1000_GROUP" flixer || true
+fi
 systemd-tmpfiles --create /usr/lib/tmpfiles.d/flixer.conf || true
 if [ -d /etc/sudoers.d ]; then
     printf 'Defaults:flixer env_keep += "PASSWD"\nflixer ALL=(root) NOPASSWD: /bin/mount, /usr/bin/mount, /bin/umount, /usr/bin/umount\n' > /etc/sudoers.d/flixer-mounts

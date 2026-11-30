@@ -79,10 +79,25 @@ mkdir -p \
   "$DATA_PATH/mounts" "$DATA_PATH/backups" "$DATA_PATH/plugins" \
   "$DATA_PATH/mail" "$DATA_PATH/emails" "$DATA_PATH/app-logs" \
   "$DATA_PATH/logs/logger" "$DATA_PATH/ai/models" "$DATA_PATH/nginx" \
-  "$DATA_PATH/updater-state" "$DATA_PATH/meilisearch" "$MEDIA_PATH" \
+  "$DATA_PATH/updater-state" "$DATA_PATH/meilisearch" \
   /etc/flixer /run/flixer-secrets /run/flixer-secrets/logger
+[ -d "$MEDIA_PATH" ] || mkdir -p "$MEDIA_PATH"
 
-chown -R flixer:flixer "$DATA_PATH" /run/flixer-secrets
+if ! getent group 1000 >/dev/null 2>&1; then
+  groupadd --gid 1000 node || true
+fi
+GID1000_GROUP="$(getent group 1000 | cut -d: -f1 || true)"
+if [ -n "$GID1000_GROUP" ]; then
+  usermod -aG "$GID1000_GROUP" flixer || true
+fi
+
+chown flixer:flixer "$DATA_PATH" "$DATA_PATH/mounts"
+chown -R flixer:flixer \
+  "$DATA_PATH/advertisements" "$DATA_PATH/avatars" "$DATA_PATH/config" \
+  "$DATA_PATH/cache" "$DATA_PATH/backups" "$DATA_PATH/plugins" \
+  "$DATA_PATH/mail" "$DATA_PATH/emails" "$DATA_PATH/app-logs" \
+  "$DATA_PATH/logs" "$DATA_PATH/ai" "$DATA_PATH/nginx" \
+  "$DATA_PATH/updater-state" "$DATA_PATH/meilisearch" /run/flixer-secrets
 chmod 0700 "$DATA_PATH/logs/logger"
 openssl rand -hex 32 >/etc/flixer/app-secret
 chmod 0640 /etc/flixer/app-secret
