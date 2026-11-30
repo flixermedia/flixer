@@ -46,11 +46,11 @@ exit 0
 
 		const dry = run(["--yes", "--dry-run", "--no-start"]);
 		assert.equal(dry.status, 0, dry.stderr);
-		assert.match(dry.stdout, /\[dry-run\] .*apt-get install -y flixer flixer-web flixer-streamer flixer-indexer flixer-logger flixer-updater flixer-ai/);
+		assert.match(dry.stdout, /\[dry-run\] .*apt-get -o Dpkg::Options::=--force-unsafe-io install -y flixer flixer-web flixer-streamer flixer-indexer flixer-logger flixer-updater flixer-ai/);
 
 		const noAi = run(["--yes", "--dry-run", "--no-ai", "--no-start"]);
 		assert.equal(noAi.status, 0, noAi.stderr);
-		assert.match(noAi.stdout, /\[dry-run\] .*apt-get install -y flixer flixer-web flixer-streamer flixer-indexer flixer-logger flixer-updater\n/);
+		assert.match(noAi.stdout, /\[dry-run\] .*apt-get -o Dpkg::Options::=--force-unsafe-io install -y flixer flixer-web flixer-streamer flixer-indexer flixer-logger flixer-updater\n/);
 
 		const upd = run(["--yes", "--dry-run", "--update"]);
 		assert.equal(upd.status, 0, upd.stderr);

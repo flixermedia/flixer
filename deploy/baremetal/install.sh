@@ -85,7 +85,7 @@ if [ "$MODE" = "update" ]; then
     if dpkg -s flixer-ai >/dev/null 2>&1; then
         PKGS+=(flixer-ai)
     fi
-    as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade "${PKGS[@]}"
+    as_root env DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Options::=--force-unsafe-io install -y --only-upgrade "${PKGS[@]}"
     ok "Flixer packages updated"
     exit 0
 fi
@@ -122,7 +122,7 @@ INSTALL_PKGS=(flixer flixer-web flixer-streamer flixer-indexer flixer-logger fli
 if $WITH_AI; then
     INSTALL_PKGS+=(flixer-ai)
 fi
-as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y "${INSTALL_PKGS[@]}"
+as_root env DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Options::=--force-unsafe-io install -y "${INSTALL_PKGS[@]}"
 
 info "Initializing Flixer directories and secrets"
 as_root mkdir -p \

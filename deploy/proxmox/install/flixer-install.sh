@@ -66,7 +66,7 @@ if [ "${FLIXER_WITH_AI:-true}" = "true" ]; then
 fi
 
 msg_info "Installing Flixer Packages"
-$STD apt-get install -y flixer flixer-web flixer-streamer flixer-indexer flixer-logger flixer-updater "${EXTRA_PKGS[@]}"
+$STD apt-get -o Dpkg::Options::=--force-unsafe-io install -y flixer flixer-web flixer-streamer flixer-indexer flixer-logger flixer-updater "${EXTRA_PKGS[@]}"
 msg_ok "Installed Flixer Packages"
 
 msg_info "Configuring Flixer"
