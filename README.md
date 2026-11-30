@@ -23,7 +23,26 @@ Flixer is a self-hosted media platform for organizing and streaming your own mov
 - Scan, enrich, and stream media through the Flixer web and native apps.
 - Guided setup wizard for database, Redis, and initial administrator account.
 - Local media folders or managed network shares (NFS, WebDAV, S3/MinIO, SMB).
-- Optional AI recommendations and audio/video calls.
+- Built-in media requests, cross-server invites, in-dashboard updates/backups, centralized logging, optional AI recommendations, and optional monetization.
+
+See [FEATURES.md](FEATURES.md) for the full feature breakdown.
+
+### Flixer vs. Jellyfin vs. Plex
+
+Why stitch together dozens of companion apps when Flixer does it all?
+
+| Capability | Flixer | Jellyfin | Plex |
+| --- | --- | --- | --- |
+| **Request System** (movies, shows, albums → Sonarr/Radarr/Lidarr) | ✅ Built-in | Requires Jellyseerr | Requires Overseerr |
+| **Cross-Server Invites & Onboarding** (limits, expiry, auto-setup) | ✅ Built-in | Requires Wizarr | Limited (no automation) |
+| **Media Organization Planner & Duplicate Detection** | ✅ Built-in | ❌ No | ❌ No |
+| **In-Dashboard Updater & Encrypted Backups** | ✅ Built-in | Manual / scripts | Manual |
+| **Centralized Trace-Correlated Logging & Live Stream** | ✅ Built-in | ❌ No | ❌ No |
+| **Self-Hosted AI Recommendations** | ✅ Built-in | ❌ No | ❌ No |
+| **Drag-and-Drop Page Builder** (drafts & version history) | ✅ Built-in | ❌ No | ❌ No |
+| **Managed Network Storage** (SMB, NFS, WebDAV, S3) | ✅ Built-in | Requires OS config | Requires OS config |
+| **In-Player Issue Reports & Auto-Cropping** | ✅ Built-in | ❌ No | ❌ No |
+| **Optional Monetization** (Stripe, Square, subscriptions, ads) | ✅ Built-in | ❌ No | Plex Pass / external ads only |
 
 ## Install
 
