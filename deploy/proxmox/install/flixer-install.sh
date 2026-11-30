@@ -99,7 +99,8 @@ chown -R flixer:flixer \
   "$DATA_PATH/logs" "$DATA_PATH/ai" "$DATA_PATH/nginx" \
   "$DATA_PATH/updater-state" "$DATA_PATH/meilisearch" /run/flixer-secrets
 chmod 0700 "$DATA_PATH/logs/logger"
-openssl rand -hex 32 >/etc/flixer/app-secret
+APP_SECRET_VAL="$(openssl rand -hex 32)"
+printf '%s' "$APP_SECRET_VAL" >/etc/flixer/app-secret
 chmod 0640 /etc/flixer/app-secret
 chown root:flixer /etc/flixer/app-secret
 cp /etc/flixer/app-secret /run/flixer-secrets/app-secret
@@ -127,6 +128,7 @@ STREAM_MEDIA_ROOT=$MEDIA_PATH
 DATABASE_URL=postgres://flixer:flixer@127.0.0.1:5432/flixer
 REDIS_URL=redis://127.0.0.1:6379
 MEILISEARCH_URL=http://127.0.0.1:7700
+APP_SECRET=$APP_SECRET_VAL
 APP_SECRET_FILE=/run/flixer-secrets/app-secret
 FLIXER_LOGGER_CONTROL_SOCKET=/run/flixer-secrets/logger-control.sock
 FLIXER_LOGGER_LOCAL_OWNER_FILE=/var/lib/flixer/logs/logger/owner

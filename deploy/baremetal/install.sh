@@ -157,7 +157,7 @@ as_root chmod 0700 "$DATA_PATH/logs/logger"
 
 if [ ! -s /etc/flixer/app-secret ]; then
     if ! $DRY_RUN; then
-        openssl rand -hex 32 | as_root tee /etc/flixer/app-secret >/dev/null
+        printf '%s' "$(openssl rand -hex 32)" | as_root tee /etc/flixer/app-secret >/dev/null
         as_root chmod 0640 /etc/flixer/app-secret
         if id flixer >/dev/null 2>&1; then
             as_root chown root:flixer /etc/flixer/app-secret
@@ -168,6 +168,12 @@ if [ ! -s /etc/flixer/app-secret ]; then
 fi
 
 if ! $DRY_RUN; then
+    APP_SECRET_VAL="$(tr -d '\r\n' < /etc/flixer/app-secret)"
+    printf '%s' "$APP_SECRET_VAL" | as_root tee /etc/flixer/app-secret >/dev/null
+    as_root chmod 0640 /etc/flixer/app-secret
+    if id flixer >/dev/null 2>&1; then
+        as_root chown root:flixer /etc/flixer/app-secret
+    fi
     as_root cp /etc/flixer/app-secret /run/flixer-secrets/app-secret
     as_root chmod 0640 /run/flixer-secrets/app-secret
     if id flixer >/dev/null 2>&1; then
@@ -217,6 +223,7 @@ STREAM_MEDIA_ROOT=$MEDIA_PATH
 DATABASE_URL=postgres://flixer:flixer@127.0.0.1:5432/flixer
 REDIS_URL=redis://127.0.0.1:6379
 MEILISEARCH_URL=http://127.0.0.1:7700
+APP_SECRET=$APP_SECRET_VAL
 APP_SECRET_FILE=/run/flixer-secrets/app-secret
 FLIXER_LOGGER_CONTROL_SOCKET=/run/flixer-secrets/logger-control.sock
 FLIXER_LOGGER_LOCAL_OWNER_FILE=/var/lib/flixer/logs/logger/owner
@@ -326,7 +333,8 @@ EOF
         SERVICES+=(flixer-ai)
     fi
     as_root systemctl daemon-reload
-    as_root systemctl enable --now "${SERVICES[@]}"
+    as_root systemctl enable "${SERVICES[@]}"
+    as_root systemctl restart "${SERVICES[@]}"
     ok "Flixer is running on http://localhost:${HTTP_PORT}"
 else
     ok "Flixer installed (--no-start); start services with: systemctl start flixer-secrets meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater"
