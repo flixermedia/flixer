@@ -19,7 +19,7 @@ export { deriveUpdaterToken } from "./updaterClient.js";
 export type UpdateChannel = "stable" | "beta";
 const UPDATES_CHANNEL_SETTING = "updates_channel";
 const BETA_PROGRAM_FEATURE = "beta_program";
-const DEV_TAG_PATTERN = /^dev-[0-9a-f]{7,40}$/;
+const DEV_TAG_PATTERN = /^(?:dev-[0-9a-f]{7,40}|\d+\.\d+\.\d+\+dev\.\d+\.[0-9a-f]{7,40})$/;
 
 const COMPONENTS = [
 	{ id: "flixer", label: "API", repo: "flixermedia/flixer", stableImage: "flixermedia/flixer", betaImage: "ghcr.io/flixermedia/flixer-dev" },
@@ -118,7 +118,7 @@ export function isNewer(latest: string | null | undefined, installed: string | n
 @Injectable()
 export class UpdateService {
 
-	private latestCache: { channel: UpdateChannel; at: number; versions: Partial<Record<ComponentId, string>> } | null = null;
+	private latestCache: { channel: UpdateChannel; mode: string; at: number; versions: Partial<Record<ComponentId, string>>; debAssets?: Partial<Record<ComponentId, Partial<Record<"amd64" | "arm64", string>>>> } | null = null;
 	private timer: ReturnType<typeof setInterval> | undefined;
 
 	constructor(
@@ -168,9 +168,10 @@ export class UpdateService {
 		const betaEntitled = this.cloudEntitlements ? await this.cloudEntitlements.hasFeature(BETA_PROGRAM_FEATURE).catch(() => false) : false;
 		const effectiveChannel: UpdateChannel = configuredChannel === "beta" && betaEntitled ? "beta" : "stable";
 		const updaterState = await this.updaterStatus();
+		const updaterMode = updaterState?.mode ?? "compose";
 		const [installed, latest] = await Promise.all([
 			this.installedVersions(updaterState?.version),
-			this.latestVersions(forceCheck, effectiveChannel),
+			this.latestVersions(forceCheck, effectiveChannel, updaterMode),
 		]);
 		const visibleComponents = effectiveChannel === "beta" ? COMPONENTS : COMPONENTS.filter((c) => c.id !== "updater");
 		const components = visibleComponents.map((component): ComponentStatus => {
@@ -242,7 +243,16 @@ export class UpdateService {
 		);
 		const registryAuth =
 			status.channel === "beta" && this.cloudEntitlements
-				? await this.cloudEntitlements.fetchBetaRegistryToken()
+				? await this.cloudEntitlements.fetchBetaRegistryToken(status.updaterMode === "systemd" ? "systemd" : "compose")
+				: undefined;
+		const debAssets =
+			status.channel === "beta" && status.updaterMode === "systemd" && this.latestCache?.debAssets
+				? Object.fromEntries(
+						outdated.flatMap((component) => {
+							const assets = this.latestCache?.debAssets?.[component.id];
+							return assets ? [[component.id, assets]] : [];
+						}),
+					)
 				: undefined;
 		logger().info(`Starting ${status.channel} update: ${outdated.map((component) => `${component.id} ${component.installed} -> ${component.latest}`).join(", ")}.`);
 		const databaseUrl = appConfig().get("databaseUrl");
@@ -251,7 +261,15 @@ export class UpdateService {
 		}
 		const response = await this.updater.call("/v1/update", {
 			method: "POST",
-			body: JSON.stringify({ channel: status.channel, targets, current, images, ...(registryAuth ? { registryAuth } : {}), databaseUrl }),
+			body: JSON.stringify({
+				channel: status.channel,
+				targets,
+				current,
+				images,
+				...(debAssets && Object.keys(debAssets).length > 0 ? { debAssets } : {}),
+				...(registryAuth ? { registryAuth } : {}),
+				databaseUrl,
+			}),
 		});
 		const body = (await response.json().catch(() => ({}))) as UpdateRun & { error?: string };
 		if (response.status === 409) {
@@ -338,26 +356,32 @@ export class UpdateService {
 		return { flixer: runtimeVersion(), ...(web ? { web } : {}), ...(streamer ? { streamer } : {}), ...(indexer ? { indexer } : {}), ...(ai ? { ai } : {}), ...(loggerVersion ? { logger: loggerVersion } : {}), ...(updaterVersion ? { updater: updaterVersion } : {}) };
 	}
 
-	private async latestVersions(force: boolean, channel: UpdateChannel = "stable"): Promise<Partial<Record<ComponentId, string>>> {
-		if (!force && this.latestCache && this.latestCache.channel === channel && Date.now() - this.latestCache.at < LATEST_CACHE_MS) {
+	private async latestVersions(force: boolean, channel: UpdateChannel = "stable", mode = "compose"): Promise<Partial<Record<ComponentId, string>>> {
+		if (!force && this.latestCache && this.latestCache.channel === channel && this.latestCache.mode === mode && Date.now() - this.latestCache.at < LATEST_CACHE_MS) {
 			return this.latestCache.versions;
 		}
 		if (channel === "beta" && this.cloudEntitlements) {
 			try {
 				const manifest = await this.cloudEntitlements.fetchBetaManifest();
 				const versions: Partial<Record<ComponentId, string>> = {};
+				const debAssets: Partial<Record<ComponentId, Partial<Record<"amd64" | "arm64", string>>>> = {};
 				for (const component of COMPONENTS) {
 					const entry = manifest.components[component.id];
-					if (entry?.tag && DEV_TAG_PATTERN.test(entry.tag)) {
+					if (mode === "systemd") {
+						if (entry?.deb?.version && DEV_TAG_PATTERN.test(entry.deb.version)) {
+							versions[component.id] = entry.deb.version;
+							debAssets[component.id] = entry.deb.assets;
+						}
+					} else if (entry?.tag && DEV_TAG_PATTERN.test(entry.tag)) {
 						versions[component.id] = entry.tag;
 					}
 				}
-				this.latestCache = { channel, at: Date.now(), versions };
+				this.latestCache = { channel, mode, at: Date.now(), versions, ...(mode === "systemd" ? { debAssets } : {}) };
 				await this.writeState({ ...(await this.readState()), lastCheckedAt: new Date().toISOString() });
 				return versions;
 			} catch (error) {
 				logger().warn("Could not fetch beta update manifest from Flixer Cloud.", error);
-				return this.latestCache?.channel === "beta" ? this.latestCache.versions : {};
+				return this.latestCache?.channel === "beta" && this.latestCache.mode === mode ? this.latestCache.versions : {};
 			}
 		}
 		const versions: Partial<Record<ComponentId, string>> = {};
@@ -417,7 +441,7 @@ export class UpdateService {
 				}
 			}),
 		);
-		this.latestCache = { channel, at: Date.now(), versions };
+		this.latestCache = { channel, mode, at: Date.now(), versions };
 		await this.writeState({ ...(await this.readState()), lastCheckedAt: new Date().toISOString() });
 		return versions;
 	}

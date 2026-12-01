@@ -176,5 +176,44 @@ describe("update versions", () => {
 			expect(status.components).toContainEqual(expect.objectContaining({ id: "flixer", latest: "dev-abc1234", updateAvailable: true }));
 			expect(status.components).toContainEqual(expect.objectContaining({ id: "updater", installed: "dev-0000001", latest: "dev-def5678", updateAvailable: true }));
 		});
+
+		it("uses deb version and debAssets when updaterMode is systemd on beta", async () => {
+			vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 200 })));
+			const repository = {
+				findOneBy: vi.fn().mockImplementation(async ({ key }: { key: string }) => (key === "updates_channel" ? { key, value: "beta" } : null)),
+				update: vi.fn().mockResolvedValue(undefined),
+			};
+			const updater = {
+				token: () => "token",
+				call: vi.fn().mockImplementation(async (path: string) => {
+					if (path === "/v1/status") {
+						return new Response(JSON.stringify({ version: "0.1.0", mode: "systemd", state: { run: null } }));
+					}
+					return new Response(JSON.stringify({ id: "run-2", status: "running", step: "starting", targets: {}, previous: {}, backup: null, error: null, log: [] }));
+				}),
+			};
+			const cloudEntitlements = {
+				hasFeature: vi.fn().mockResolvedValue(true),
+				fetchBetaManifest: vi.fn().mockResolvedValue({
+					channel: "beta",
+					components: {
+						flixer: {
+							id: "flixer",
+							repo: "flixermedia/flixer",
+							image: "ghcr.io/flixermedia/flixer-dev",
+							tag: "dev-abc1234",
+							sha: "abc1234",
+							committedAt: null,
+							deb: { version: "1.13.21+dev.42.abc1234", assets: { amd64: "https://api.github.com/repos/flixermedia/flixer-apt-beta/releases/assets/101" } },
+						},
+					},
+				}),
+				fetchBetaRegistryToken: vi.fn().mockResolvedValue({ registry: "github-releases", username: "x-access-token", token: "ghs_apt", expiresAt: "2026-12-01T22:00:00Z" }),
+			};
+			const service = new UpdateService({ getRepository: () => repository } as never, {} as never, updater as never, cloudEntitlements as never);
+			const status = await service.status(true);
+			expect(status.updaterMode).toBe("systemd");
+			expect(status.components).toContainEqual(expect.objectContaining({ id: "flixer", latest: "1.13.21+dev.42.abc1234", updateAvailable: true }));
+		});
 	});
 });

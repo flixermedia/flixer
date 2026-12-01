@@ -486,7 +486,21 @@ export class CloudEntitlementService {
 		return accessToken;
 	}
 
-	async fetchBetaManifest(): Promise<{ channel: "beta"; components: Record<string, { id: string; repo: string; image: string; tag: string; sha: string; committedAt: string | null }> }> {
+	async fetchBetaManifest(): Promise<{
+		channel: "beta";
+		components: Record<
+			string,
+			{
+				id: string;
+				repo: string;
+				image: string;
+				tag: string;
+				sha: string;
+				committedAt: string | null;
+				deb?: { version: string; assets: Partial<Record<"amd64" | "arm64", string>> };
+			}
+		>;
+	}> {
 		await this.requireFeature("beta_program");
 		const token = await this.getValidAccessToken();
 		const response = await fetch(`${this.getCloudApiUrl()}/serverBetaManifest`, {
@@ -495,7 +509,18 @@ export class CloudEntitlementService {
 		});
 		const body = (await response.json().catch(() => ({}))) as {
 			channel?: "beta";
-			components?: Record<string, { id: string; repo: string; image: string; tag: string; sha: string; committedAt: string | null }>;
+			components?: Record<
+				string,
+				{
+					id: string;
+					repo: string;
+					image: string;
+					tag: string;
+					sha: string;
+					committedAt: string | null;
+					deb?: { version: string; assets: Partial<Record<"amd64" | "arm64", string>> };
+				}
+			>;
 			error_description?: string;
 		};
 		if (!response.ok || !body.components) {
@@ -504,12 +529,13 @@ export class CloudEntitlementService {
 		return { channel: "beta", components: body.components };
 	}
 
-	async fetchBetaRegistryToken(): Promise<{ registry: string; username: string; token: string; expiresAt: string }> {
+	async fetchBetaRegistryToken(mode: "compose" | "systemd" = "compose"): Promise<{ registry: string; username: string; token: string; expiresAt: string }> {
 		await this.requireFeature("beta_program");
 		const token = await this.getValidAccessToken();
 		const response = await fetch(`${this.getCloudApiUrl()}/serverBetaRegistryToken`, {
 			method: "POST",
-			headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+			headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json" },
+			body: JSON.stringify({ mode }),
 			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 		});
 		const body = (await response.json().catch(() => ({}))) as {
