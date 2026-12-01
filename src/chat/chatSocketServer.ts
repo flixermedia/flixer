@@ -1,3 +1,4 @@
+import { logger } from "@tsed/di";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
@@ -235,7 +236,8 @@ export class ChatSocketServer {
 			connection.token = message.token;
 			connection.activeTab = typeof message.active === "boolean" ? message.active : true;
 			connection.username = (await this.chat.usernameForUser?.(connection.userId)) ?? undefined;
-		} catch {
+		} catch (error) {
+			logger().warn("ChatSocketServer auth failed:", error);
 			connection.authenticated = false;
 			ws.close(CLOSE_UNAUTHORIZED, "Sign in to receive messages");
 			return;

@@ -104,6 +104,10 @@ export class MediaItem {
 	@Column({ name: "edited_fields", type: "jsonb", default: () => "'[]'" })
 	editedFields!: string[];
 
+	/** Tracks which Buddy server provided synced metadata fields or supplemental assets. */
+	@Column({ name: "metadata_provenance", type: "jsonb", default: () => "'{}'" })
+	metadataProvenance!: Record<string, { sourceServerId: string; sourceItemId: string; syncedAt: string }>;
+
 	/** Set on every indexer upsert; a finished scan removes items it did not touch. */
 	@Column({ name: "last_seen_at", type: "timestamptz", nullable: true })
 	lastSeenAt!: Date | null;

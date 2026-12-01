@@ -70,3 +70,8 @@ export { InvitesAdminController } from "./api/invites/invitesAdminController.js"
 export { InvitesController } from "./api/invites/invitesController.js";
 export { CloudController } from "./api/cloud/cloudController.js";
 export { PrioritySupportController } from "./api/cloud/prioritySupportController.js";
+export { BuddyAdminController } from "./api/buddies/buddyAdminController.js";
+export { BuddyFederationController } from "./api/buddies/buddyFederationController.js";
+export { BuddyCatalogueController } from "./api/buddies/buddyCatalogueController.js";
+export { PaymentsFederationController } from "./api/buddies/paymentsFederationController.js";
+export { SocialFederationController } from "./api/social/socialFederationController.js";

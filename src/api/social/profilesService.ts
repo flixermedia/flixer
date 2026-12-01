@@ -8,6 +8,7 @@ import { Favorite } from "../../entities/favorite.entity.js";
 import { ListeningHistory } from "../../entities/listeningHistory.entity.js";
 import { MediaItem } from "../../entities/mediaItem.entity.js";
 import { Playlist } from "../../entities/playlist.entity.js";
+import { RemoteMediaItem } from "../../entities/remoteMediaItem.entity.js";
 import { SocialFriendship } from "../../entities/social.entity.js";
 import { User } from "../../entities/user.entity.js";
 import { UserPreference } from "../../entities/userPreference.entity.js";
@@ -145,7 +146,9 @@ export class ProfilesService {
 			}
 			return;
 		}
-		const item = await this.dataSource.getRepository(MediaItem).findOne({ where: { id: itemId, isPlaceholder: false }, select: { id: true, type: true } });
+		const localItem = await this.dataSource.getRepository(MediaItem).findOne({ where: { id: itemId, isPlaceholder: false }, select: { id: true, type: true } });
+		const remoteItem = localItem ? null : await this.dataSource.getRepository(RemoteMediaItem).findOne({ where: { id: itemId, available: true }, select: { id: true, type: true } });
+		const item = localItem ?? remoteItem;
 		if (!item || item.type !== "track") {
 			throw new NotFound("Song not found.");
 		}
@@ -153,7 +156,7 @@ export class ProfilesService {
 		const continuing = previous?.itemId === itemId && isFresh(previous.at);
 		const current = { itemId, at: Date.now(), position: positionSeconds };
 		this.listening.set(userId, current);
-		if (!continuing) {
+		if (!continuing && localItem) {
 			try {
 				// RAW SQL: data-modifying CTEs with ON CONFLICT DO UPDATE across listening_history, listening_events and playback_history
 				await rlsManager(this.dataSource).query(

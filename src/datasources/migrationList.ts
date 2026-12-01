@@ -28,6 +28,15 @@ import { AddMultiServiceInvitesAndLinkedAccounts1798300000047 } from "../migrati
 import { AddIssueReportAttachments1798300000048 } from "../migrations/addIssueReportAttachments1798300000048.js";
 import { CreateMusicQueue1798300000049 } from "../migrations/createMusicQueue1798300000049.js";
 import { AddUserDownloadAccess1798300000050 } from "../migrations/addUserDownloadAccess1798300000050.js";
+import { CreateBuddyTables1798300000051 } from "../migrations/createBuddyTables1798300000051.js";
+import { CreateBuddyDiscoveryAndPlayback1798300000052 } from "../migrations/createBuddyDiscoveryAndPlayback1798300000052.js";
+import { AddScalableBuddySync1798300000053 } from "../migrations/addScalableBuddySync1798300000053.js";
+import { ExpandBuddyFederation1798300000054 } from "../migrations/expandBuddyFederation1798300000054.js";
+import { CreateUserFederationTables1798300000055 } from "../migrations/createUserFederationTables1798300000055.js";
+import { CreateFederatedChatAndCalls1798300000056 } from "../migrations/createFederatedChatAndCalls1798300000056.js";
+import { CreateFederatedPayments1798300000057 } from "../migrations/createFederatedPayments1798300000057.js";
+import { AddMetadataProvenance1798300000058 } from "../migrations/addMetadataProvenance1798300000058.js";
+import { CreateBuddyMediaTransfers1798300000059 } from "../migrations/createBuddyMediaTransfers1798300000059.js";
 import { CreateMailServer1798000000000 } from "../migrations/createMailServer1798000000000.js";
 import { CreateUserAccessPolicies1798200000000 } from "../migrations/createUserAccessPolicies1798200000000.js";
 import { CreatePayments1798300000000 } from "../migrations/createPayments1798300000000.js";
@@ -228,4 +237,13 @@ export const MIGRATIONS = [
 	AddIssueReportAttachments1798300000048,
 	CreateMusicQueue1798300000049,
 	AddUserDownloadAccess1798300000050,
+	CreateBuddyTables1798300000051,
+	CreateBuddyDiscoveryAndPlayback1798300000052,
+	AddScalableBuddySync1798300000053,
+	ExpandBuddyFederation1798300000054,
+	CreateUserFederationTables1798300000055,
+	CreateFederatedChatAndCalls1798300000056,
+	CreateFederatedPayments1798300000057,
+	AddMetadataProvenance1798300000058,
+	CreateBuddyMediaTransfers1798300000059,
 ];

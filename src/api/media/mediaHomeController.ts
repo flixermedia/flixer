@@ -1,10 +1,15 @@
-import { Controller } from "@tsed/di";
+import { Controller, Inject } from "@tsed/di";
 import { NotFound } from "@tsed/exceptions";
 import type { PlatformContext } from "@tsed/platform-http";
 import { Context, BodyParams, HeaderParams, PathParams, QueryParams } from "@tsed/platform-params";
 import { CollectionOf, Delete, Get, Nullable, Post, Property, Put, Required, Returns, Security } from "@tsed/schema";
+import { DataSource } from "typeorm";
+import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { BuddyServer } from "../../entities/buddyServer.entity.js";
+import { RemoteMediaItem } from "../../entities/remoteMediaItem.entity.js";
 import { MediaAccessService } from "../access/mediaAccessService.js";
 import { AuthService } from "../auth/authService.js";
+import { BuddyHttpClient } from "../buddies/buddyHttpClient.js";
 import { WatchedRequest, WatchProgressRequest } from "./adminMediaRequests.js";
 import { AdminMediaService } from "./adminMediaService.js";
 import { MediaHomeService } from "./mediaHomeService.js";
@@ -64,6 +69,8 @@ export class MediaHomeController {
 		private readonly home: MediaHomeService,
 		private readonly media: AdminMediaService,
 		private readonly trailers: MediaTrailerService,
+		@Inject(DefaultDataSource) private readonly dataSource: DataSource,
+		private readonly buddyHttp: BuddyHttpClient,
 	) {}
 
 	@Get("/home")
@@ -78,7 +85,10 @@ export class MediaHomeController {
 		if (!AuthService.isUuid(id)) {
 			throw new NotFound("Media item not found.");
 		}
-		await this.requireVisible(authorization, id);
+		const isLocal = await this.requireVisible(authorization, id);
+		if (!isLocal) {
+			return { positionSeconds: 0, durationSeconds: 0, completed: false };
+		}
 		return this.home.getProgress(user.id, id.toLowerCase());
 	}
 
@@ -89,7 +99,8 @@ export class MediaHomeController {
 		if (!AuthService.isUuid(id)) {
 			throw new NotFound("Media item not found.");
 		}
-		await this.requireVisible(authorization, id);
+		const isLocal = await this.requireVisible(authorization, id);
+		if (!isLocal) return;
 		await this.home.saveProgress(user.id, id.toLowerCase(), request.positionSeconds, request.durationSeconds);
 	}
 
@@ -100,7 +111,8 @@ export class MediaHomeController {
 		if (!AuthService.isUuid(id)) {
 			throw new NotFound("Media item not found.");
 		}
-		await this.requireVisible(authorization, id);
+		const isLocal = await this.requireVisible(authorization, id);
+		if (!isLocal) return;
 		await this.home.setWatched(user.id, id.toLowerCase(), request.watched);
 	}
 
@@ -216,6 +228,7 @@ export class MediaHomeController {
 		if (!AuthService.isUuid(id)) {
 			throw new NotFound("Media item not found.");
 		}
+		await this.requireVisible(authorization, id);
 		return { trailer: await this.trailers.trailer(id.toLowerCase(), authorization) };
 	}
 
@@ -240,18 +253,38 @@ export class MediaHomeController {
 		if (!AuthService.isUuid(id) || !Number.isInteger(index) || index < 0) {
 			throw new NotFound("Image not found.");
 		}
-		const blocked = await this.access.blockReason(policy, id.toLowerCase());
+		const targetId = id.toLowerCase();
+		const blocked = await this.access.blockReason(policy, targetId);
 		if (blocked && (blocked === "library" || policy.displayMode === "hidden")) {
 			throw new NotFound("Image not found.");
 		}
-		const image = await this.media.image(id.toLowerCase(), index, width);
-		return imageCacheResponse(ctx, image, "private, no-store", appCache, validator);
+		try {
+			const image = await this.media.image(targetId, index, width);
+			return imageCacheResponse(ctx, image, "private, no-store", appCache, validator);
+		} catch (error) {
+			if (!(error instanceof NotFound)) throw error;
+			const remote = await this.dataSource.getRepository(RemoteMediaItem).findOneBy({ id: targetId, available: true });
+			if (!remote) throw error;
+			const buddy = await this.dataSource.getRepository(BuddyServer).findOneBy({ id: remote.buddyServerId, status: "connected" });
+			if (!buddy) throw error;
+			const qs = width ? `?w=${width}` : "";
+			const res = await this.buddyHttp.getBuffer(buddy.advertisedEndpoint, `/api/federation/v1/items/${remote.remoteItemId}/images/${index}${qs}`, { signed: true });
+			if (res.status < 200 || res.status >= 300) {
+				throw new NotFound("Image not found.");
+			}
+			return imageCacheResponse(ctx, { data: res.data, mime: res.contentType }, "private, no-store", appCache, validator);
+		}
 	}
 
 	/** Hides blocked items from watch-state routes the same way the item endpoints do. */
-	private async requireVisible(authorization: string | undefined, id: string): Promise<void> {
-		if (!(await this.access.isVisible(await this.access.resolve(authorization), id.toLowerCase()))) {
-			throw new NotFound("Media item not found.");
+	private async requireVisible(authorization: string | undefined, id: string): Promise<boolean> {
+		if (await this.access.isVisible(await this.access.resolve(authorization), id.toLowerCase())) {
+			return true;
 		}
+		const remote = await this.dataSource.getRepository(RemoteMediaItem).findOneBy({ id: id.toLowerCase(), available: true });
+		if (remote) {
+			return false;
+		}
+		throw new NotFound("Media item not found.");
 	}
 }

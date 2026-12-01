@@ -2,11 +2,17 @@ import { Inject, Injectable } from "@tsed/di";
 import { BadRequest, Forbidden, NotFound } from "@tsed/exceptions";
 import { createCipheriv, createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { readdir } from "node:fs/promises";
+import { IncomingMessage, request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
 import { extname, join, relative, sep } from "node:path";
 import { DataSource, In } from "typeorm";
+import { aesGcmDecrypt, aesGcmEncrypt, deriveAesKey } from "../../utils/aesGcm.js";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
 import { Setting } from "../../entities/setting.entity.js";
 import { User } from "../../entities/user.entity.js";
+import { BuddyServer } from "../../entities/buddyServer.entity.js";
+import { RemoteMediaItem } from "../../entities/remoteMediaItem.entity.js";
+import { BuddyHttpClient } from "../buddies/buddyHttpClient.js";
 import { MediaItem, type MediaItemType } from "../../entities/mediaItem.entity.js";
 import { MediaAccessService } from "../access/mediaAccessService.js";
 import { AuthService } from "../auth/authService.js";
@@ -101,6 +107,7 @@ export class PlaybackService {
 		private readonly guide: GuideService,
 		private readonly access: MediaAccessService,
 		private readonly entitlements: EntitlementService,
+		private readonly buddyHttp: BuddyHttpClient,
 	) {}
 
 	async listSamples(authorization?: string): Promise<SampleVideo[]> {
@@ -124,7 +131,7 @@ export class PlaybackService {
 		);
 	}
 
-	issueRemoteTrailer(userId: string, item: MediaItem, url: string): string {
+	issueRemoteTrailer(userId: string, item: Pick<MediaItem, "id">, url: string): string {
 		const secret = this.getSecret();
 		const now = Math.floor(Date.now() / 1000);
 		const claims = {
@@ -169,7 +176,7 @@ export class PlaybackService {
 		const user = { id: policy.userId };
 		const item = await this.dataSource.getRepository(MediaItem).findOneBy({ id: itemId });
 		if (!item || item.isPlaceholder) {
-			throw new NotFound("Media item not found.");
+			return this.createRemoteBuddyPlaybackInfo(itemId, user.id);
 		}
 		await this.access.assertPlayable(policy, item.id);
 		const viewer = await this.dataSource.getRepository(User).findOneByOrFail({ id: policy.userId });
@@ -277,6 +284,151 @@ export class PlaybackService {
 		if (policy === "everyone") return true;
 		if (policy === "nobody") return false;
 		return user?.role === "admin";
+	}
+
+	private async createRemoteBuddyPlaybackInfo(remoteRowId: string, userId: string): Promise<PlaybackInfo & { title: string; itemType: MediaItemType; nextEpisode: NextEpisode | null; advertisements: never[] } & ItemSegments> {
+		const remote = await this.dataSource.getRepository(RemoteMediaItem).findOneBy({ id: remoteRowId, available: true });
+		if (!remote) {
+			throw new NotFound("Media item not found.");
+		}
+		const buddy = await this.dataSource.getRepository(BuddyServer).findOneBy({ id: remote.buddyServerId, status: "connected" });
+		if (!buddy) {
+			throw new NotFound("Buddy server is not connected.");
+		}
+		const res = await this.buddyHttp.postJson<{ playbackInfo?: PlaybackInfo; title?: string; itemType?: MediaItemType; message?: string }>(
+			buddy.advertisedEndpoint,
+			"/api/federation/v1/playback/sessions",
+			{ itemId: remote.remoteItemId, remoteUserRef: userId },
+			{ signed: true },
+		);
+		if (res.status < 200 || res.status >= 300 || !res.data?.playbackInfo) {
+			throw new BadRequest(res.data?.message || `Remote Buddy server declined playback (status ${res.status}).`);
+		}
+		const remoteStreamUrl = res.data.playbackInfo.mediaSource.streamUrl;
+		const sealed = this.sealRemoteStreamTarget(remoteStreamUrl, res.data.playbackInfo.expiresAt);
+		return {
+			...res.data.playbackInfo,
+			mediaSource: {
+				...res.data.playbackInfo.mediaSource,
+				streamUrl: `/api/playback/remote-stream?t=${encodeURIComponent(sealed)}`,
+			},
+			title: res.data.title ?? remote.title,
+			itemType: res.data.itemType ?? remote.type,
+			nextEpisode: null,
+			advertisements: [],
+			chapters: [],
+			segments: [],
+		};
+	}
+
+	private getRemoteStreamSealKey(): Buffer {
+		return deriveAesKey(this.getSecret(), "flixer:buddy:stream-proxy:v1", "APP_SECRET must be at least 32 bytes.");
+	}
+
+	private sealRemoteStreamTarget(url: string, expiresAtIso: string): string {
+		const exp = Date.parse(expiresAtIso) || Date.now() + TOKEN_LIFETIME_SECONDS * 1000;
+		return aesGcmEncrypt(JSON.stringify({ url, exp }), this.getRemoteStreamSealKey(), Buffer.from("flixer:buddy:stream-proxy:v1"));
+	}
+
+	unsealRemoteStreamTarget(token: string): string {
+		let parsed: { url?: string; exp?: number };
+		try {
+			const raw = aesGcmDecrypt(token, this.getRemoteStreamSealKey(), Buffer.from("flixer:buddy:stream-proxy:v1"), "Invalid remote stream token.");
+			parsed = JSON.parse(raw) as { url?: string; exp?: number };
+		} catch {
+			throw new BadRequest("Invalid or expired remote stream token.");
+		}
+		if (!parsed.url || typeof parsed.exp !== "number" || parsed.exp < Date.now()) {
+			throw new BadRequest("Remote stream token has expired.");
+		}
+		return parsed.url;
+	}
+
+	private async fetchRemoteStreamerText(token: string, segment: "/streamer/info/" | "/streamer/lyrics/", queryString = ""): Promise<{ statusCode: number; text: string }> {
+		const rawUrl = this.unsealRemoteStreamTarget(token);
+		const targetUrl = new URL(rawUrl.replace("/streamer/stream/", segment));
+		if (queryString) {
+			for (const [k, v] of new URLSearchParams(queryString)) {
+				targetUrl.searchParams.set(k, v);
+			}
+		}
+		const res = await this.openRemoteStream(this.sealRemoteStreamTarget(targetUrl.toString(), new Date(Date.now() + 60_000).toISOString()));
+		const chunks: Buffer[] = [];
+		for await (const chunk of res) {
+			chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+		}
+		return {
+			statusCode: res.statusCode ?? 200,
+			text: Buffer.concat(chunks).toString("utf8"),
+		};
+	}
+
+	async openRemoteStreamInfo(token: string, queryString: string): Promise<unknown> {
+		const { statusCode, text } = await this.fetchRemoteStreamerText(token, "/streamer/info/", queryString);
+		if (statusCode < 200 || statusCode >= 300) {
+			throw new BadRequest(`Remote stream info failed (status ${statusCode}).`);
+		}
+		return JSON.parse(text);
+	}
+
+	async openRemoteStreamLyrics(token: string): Promise<string> {
+		const { statusCode, text } = await this.fetchRemoteStreamerText(token, "/streamer/lyrics/");
+		if (statusCode === 404) {
+			throw new NotFound("Lyrics not found.");
+		}
+		if (statusCode < 200 || statusCode >= 300) {
+			throw new BadRequest(`Remote lyrics failed (status ${statusCode}).`);
+		}
+		return text;
+	}
+
+	async openRemoteStream(token: string, rangeHeader?: string, queryString = ""): Promise<IncomingMessage> {
+		const targetUrl = new URL(this.unsealRemoteStreamTarget(token));
+		if (queryString) {
+			for (const [k, v] of new URLSearchParams(queryString)) {
+				targetUrl.searchParams.set(k, v);
+			}
+		}
+		const requester = targetUrl.protocol === "https:" ? httpsRequest : httpRequest;
+		const headers: Record<string, string> = {};
+		if (rangeHeader) {
+			headers.range = rangeHeader;
+		}
+		return new Promise<IncomingMessage>((resolve, reject) => {
+			const req = requester(targetUrl, { method: "GET", headers, timeout: 15_000 }, (res) => {
+				resolve(res);
+			});
+			req.on("timeout", () => req.destroy(new Error("Remote stream timed out.")));
+			req.on("error", reject);
+			req.end();
+		});
+	}
+
+	/** Issues a short-lived playback descriptor for an authorised Buddy server without exposing filesystem paths. */
+	issueForBuddy(buddyServerId: string, item: MediaItem, allowTranscoding: boolean): PlaybackInfo {
+		if (!PLAYABLE_TYPES.includes(item.type) || !item.rootId || !item.relativePath) {
+			throw new BadRequest("This item has no file to play.");
+		}
+		const extension = extname(item.relativePath).toLowerCase();
+		if (!SAMPLE_EXTENSIONS.has(extension) && !AUDIO_EXTENSIONS.has(extension)) {
+			throw new BadRequest("This file type is not playable.");
+		}
+		const directPlay = extension !== ".mkv";
+		if (!directPlay && !allowTranscoding) {
+			throw new BadRequest("Transcoding is disabled for this Buddy server.");
+		}
+		return this.issue(
+			`buddy:${buddyServerId}`,
+			{
+				id: item.id,
+				title: item.title,
+				container: extension.slice(1),
+				directPlay,
+				rootId: item.rootId,
+				relativePath: item.relativePath,
+			},
+			directPlay || allowTranscoding,
+		);
 	}
 
 	private issue(userId: string, sample: SampleEntry, direct: boolean): PlaybackInfo {

@@ -71,4 +71,16 @@ export class ChatMessage {
 
 	@Column({ name: "created_at", type: "timestamptz", default: () => "now()" })
 	createdAt!: Date;
+
+	@Column({ name: "origin_buddy_server_id", type: "uuid", nullable: true })
+	originBuddyServerId!: string | null;
+
+	@Column({ name: "origin_user_id", type: "uuid", nullable: true })
+	originUserId!: string | null;
+
+	@Column({ name: "origin_message_id", type: "uuid", nullable: true })
+	originMessageId!: string | null;
+
+	@Column({ name: "delivery_status", type: "varchar", length: 16, default: "local" })
+	deliveryStatus!: "local" | "pending" | "delivered" | "failed";
 }

@@ -15,6 +15,10 @@ import { ThemesService } from "../themes/themesService.js";
 import { MediaSearchService } from "./mediaSearchService.js";
 import { normalizeWidth, resizeImage } from "./mediaImageResizer.js";
 import { allowedPersonImage, fetchPersonImage } from "./personImages.js";
+import { BuddyServer } from "../../entities/buddyServer.entity.js";
+import { RemoteMediaItem } from "../../entities/remoteMediaItem.entity.js";
+import { RemoteMediaLibrary } from "../../entities/remoteMediaLibrary.entity.js";
+import { findMatchingBuddySources, findRemoteItemsByParent, loadRemoteItemsByTypes, mergeCardsWithRemoteItems, remoteImageBlurhash, remoteImageIndex, type MediaSourceOption } from "../buddies/buddyCatalogueMerge.js";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PROFILE_REFRESH_MS = 180 * 24 * 60 * 60 * 1000;
@@ -288,13 +292,52 @@ export class MediaHomeService {
 			.slice(0, FEATURED_COUNT)
 			.map(({ raw, ...card }) => ({ ...card, ...raw }));
 
+		const [moviesRemote, showsRemote, albumsRemote] = await Promise.all([
+			loadRemoteItemsByTypes(this.dataSource, ["movie"], { limit: ROW_SIZE }),
+			loadRemoteItemsByTypes(this.dataSource, ["series"], { limit: ROW_SIZE }),
+			loadRemoteItemsByTypes(this.dataSource, ["album"], { limit: ROW_SIZE }),
+		]);
+
+		const toHomeCard = (r: RemoteMediaItem, buddyName: string) => ({
+			id: r.id,
+			type: r.type,
+			title: r.title,
+			year: r.year,
+			poster: remoteImageIndex(r.images, ["poster"]),
+			backdrop: remoteImageIndex(r.images, ["backdrop", "thumb"]),
+			posterBlurhash: remoteImageBlurhash(r.images, ["poster"]),
+			backdropBlurhash: remoteImageBlurhash(r.images, ["backdrop", "thumb"]),
+			logo: remoteImageIndex(r.images, ["logo"]),
+			updatedAt: r.remoteUpdatedAt,
+			genres: Array.isArray(r.metadata?.genres) ? r.metadata.genres.filter((g): g is string => typeof g === "string") : [],
+			overview: typeof r.metadata?.overview === "string" ? r.metadata.overview : null,
+			runtimeMinutes: typeof r.metadata?.runtime === "number" ? r.metadata.runtime : null,
+			rating: null,
+			sources: [{ kind: "buddy" as const, label: buddyName, itemId: r.id, buddyServerId: r.buddyServerId, remoteItemId: r.remoteItemId }],
+		});
+
+		const mergeHomeRow = <T extends { id: string; type: MediaItemType; title: string; year: number | null; poster: number | null; imageVersion?: Date | null; updatedAt: Date }>(
+			localRows: T[],
+			remote: { items: RemoteMediaItem[]; buddyMap: Map<string, BuddyServer> },
+		) => {
+			const mappedLocal = localRows.map((c) => ({ ...c, imageVersion: c.updatedAt, genres: [] as string[], overview: null, runtimeMinutes: null, rating: null }));
+			const merged = mergeCardsWithRemoteItems(mappedLocal, remote.items, remote.buddyMap);
+			return merged.slice(0, ROW_SIZE).map((entry) => {
+				if (entry.sources?.[0]?.kind === "buddy" && !("backdrop" in entry)) {
+					const r = remote.items.find((x) => x.id === entry.id)!;
+					return toHomeCard(r, entry.sources[0].label);
+				}
+				return entry;
+			});
+		};
+
 		return {
 			libraries,
 			featured,
 			continueWatching,
-			recentMovies: movies.map(({ raw: _raw, ...card }) => card),
-			recentShows: shows.map(({ raw: _raw, ...card }) => card),
-			recentAlbums: albums.map(({ raw: _raw, ...card }) => card),
+			recentMovies: mergeHomeRow(movies.map(({ raw: _raw, ...card }) => card), moviesRemote),
+			recentShows: mergeHomeRow(shows.map(({ raw: _raw, ...card }) => card), showsRemote),
+			recentAlbums: mergeHomeRow(albums.map(({ raw: _raw, ...card }) => card), albumsRemote),
 		};
 	}
 
@@ -439,7 +482,7 @@ export class MediaHomeService {
 		const repo = this.dataSource.getRepository(MediaItem);
 		const item = await repo.findOneBy({ id });
 		if (!item || item.isPlaceholder) {
-			throw new NotFound("Media item not found.");
+			return this.remoteDetail(id);
 		}
 		const blocked = await this.access.blockReason(policy, id);
 		if (blocked && (blocked === "library" || policy.displayMode === "hidden")) {
@@ -552,6 +595,93 @@ export class MediaHomeService {
 				...summarize(child),
 				episodes: grandchildren.filter((episode) => episode.parentId === child.id).map(summarize),
 			})),
+			sources: [
+				{ kind: "local", label: "This Server", itemId: item.id },
+				...(await findMatchingBuddySources(this.dataSource, item.type, item.title, item.year, item.providerIds)),
+			] satisfies MediaSourceOption[],
+		};
+	}
+
+	private async remoteDetail(id: string) {
+		const remote = await this.dataSource.getRepository(RemoteMediaItem).findOneBy({ id, available: true });
+		if (!remote) {
+			throw new NotFound("Media item not found.");
+		}
+		const buddy = await this.dataSource.getRepository(BuddyServer).findOneBy({ id: remote.buddyServerId, status: "connected" });
+		if (!buddy) {
+			throw new NotFound("Media item not found.");
+		}
+		const meta = remote.metadata ?? {};
+		const children = await findRemoteItemsByParent(this.dataSource, remote.buddyServerId, [remote.remoteItemId]);
+		const grandchildren = remote.type === "series" && children.length > 0 ? await findRemoteItemsByParent(this.dataSource, remote.buddyServerId, children.map((c) => c.remoteItemId)) : [];
+
+		const summarizeRemote = (entry: RemoteMediaItem) => ({
+			id: entry.id,
+			type: entry.type,
+			title: entry.title,
+			seasonNumber: entry.seasonNumber,
+			episodeNumber: entry.episodeNumber,
+			overview: textOf(entry.metadata?.overview),
+			runtimeMinutes: typeof entry.metadata?.runtime === "number" ? entry.metadata.runtime : null,
+			poster: remoteImageIndex(entry.images, ["poster", "thumb"]),
+			posterBlurhash: remoteImageBlurhash(entry.images, ["poster", "thumb"]),
+			watched: false,
+			updatedAt: entry.remoteUpdatedAt,
+		});
+
+		const remoteCredits = (list: unknown) =>
+			Array.isArray(list)
+				? list
+						.filter((entry): entry is { name: string; role?: string } => Boolean(entry && typeof entry === "object" && typeof (entry as { name?: unknown }).name === "string"))
+						.map((entry) => ({ id: personIdOf(entry.name), name: entry.name, role: typeof entry.role === "string" ? entry.role : "" }))
+				: [];
+
+		return {
+			id: remote.id,
+			type: remote.type,
+			title: remote.title,
+			year: remote.year,
+			seasonNumber: remote.seasonNumber,
+			episodeNumber: remote.episodeNumber,
+			tagline: textOf(meta.tagline),
+			overview: textOf(meta.overview),
+			rating: textOf(meta.contentRating),
+			runtimeMinutes: typeof meta.runtime === "number" ? meta.runtime : null,
+			genres: stringsOf(meta.genres),
+			studios: stringsOf(meta.studios),
+			cast: remoteCredits(meta.cast),
+			crew: remoteCredits(meta.crew),
+			ratings: (meta.ratings && typeof meta.ratings === "object" ? meta.ratings : {}) as Record<string, number>,
+			status: textOf(meta.status),
+			artist: textOf(meta.artist ?? meta.albumArtist),
+			artistId: (() => {
+				const artist = textOf(meta.artist ?? meta.albumArtist);
+				return artist ? personIdOf(artist) : null;
+			})(),
+			technical: null,
+			chapters: [],
+			poster: remoteImageIndex(remote.images, ["poster"]),
+			backdrop: remoteImageIndex(remote.images, ["backdrop", "thumb"]),
+			posterBlurhash: remoteImageBlurhash(remote.images, ["poster"]),
+			backdropBlurhash: remoteImageBlurhash(remote.images, ["backdrop", "thumb"]),
+			logo: remoteImageIndex(remote.images, ["logo"]),
+			updatedAt: remote.remoteUpdatedAt,
+			hasTheme: false,
+			parent: null,
+			series: null,
+			children: children.map((child) => ({
+				...summarizeRemote(child),
+				episodes: grandchildren.filter((ep) => ep.remoteParentId === child.remoteItemId).map(summarizeRemote),
+			})),
+			sources: [
+				{
+					kind: "buddy",
+					label: buddy.name,
+					itemId: remote.id,
+					buddyServerId: remote.buddyServerId,
+					remoteItemId: remote.remoteItemId,
+				},
+			] satisfies MediaSourceOption[],
 		};
 	}
 
@@ -571,7 +701,14 @@ export class MediaHomeService {
 			.orderBy("genre", "ASC")
 			.getRawMany<{ genre: string }>();
 		const hidden = new Set(policy?.enforced && policy.displayMode === "hidden" ? policy.blockedTags : []);
-		return rows.map((row) => row.genre).filter((genre) => Boolean(genre) && !hidden.has(genre.trim().toLowerCase()));
+		const genreSet = new Set(rows.map((row) => row.genre).filter((genre) => Boolean(genre) && !hidden.has(genre.trim().toLowerCase())));
+		const remoteTop = await loadRemoteItemsByTypes(this.dataSource, TOP_LEVEL_TYPES, { limit: 1000 });
+		for (const r of remoteTop.items) {
+			for (const g of stringsOf(r.metadata?.genres)) {
+				if (!hidden.has(g.trim().toLowerCase())) genreSet.add(g);
+			}
+		}
+		return [...genreSet].sort((a, b) => a.localeCompare(b));
 	}
 
 	/** Searches configured media fields and returns matching nested tracks and episodes with their parent titles. */
@@ -722,7 +859,15 @@ export class MediaHomeService {
 			logo: imageIndex(item.images, ["logo"]),
 			updatedAt: item.updatedAt,
 		}));
-		return { items: policy ? await this.access.shape(policy, cards) : cards, engine: searchIds === null ? "postgresql" : "meilisearch" };
+		const shapedLocal = policy ? await this.access.shape(policy, cards) : cards;
+		const remoteSearchTypes: MediaItemType[] = filters.type && (TOP_LEVEL_TYPES.includes(filters.type as MediaItemType) || NESTED_SEARCH_TYPES.includes(filters.type as MediaItemType)) ? [filters.type as MediaItemType] : ["movie", "series", "album", "video"];
+		const remote = await loadRemoteItemsByTypes(this.dataSource, remoteSearchTypes, { query, limit: SEARCH_LIMIT });
+		const merged = mergeCardsWithRemoteItems(
+			shapedLocal.map((c) => ({ ...c, imageVersion: c.updatedAt, genres: [] as string[], overview: null, runtimeMinutes: null, rating: null })),
+			remote.items,
+			remote.buddyMap,
+		).slice(0, SEARCH_LIMIT);
+		return { items: merged, engine: searchIds === null ? "postgresql" : "meilisearch" };
 	}
 
 	/** A paged, sorted listing of one section (movies, tv or music). */
@@ -748,12 +893,26 @@ export class MediaHomeService {
 			query.orderBy("item.created_at", "DESC").addOrderBy("item.title", "ASC");
 		}
 		const [items, total] = await query.skip(offset).take(limit).getManyAndCount();
+		const shapedLocal = await this.access.shape(
+			policy,
+			items.map((item) => this.toCard(item)),
+		);
+		if (offset === 0) {
+			const remote = await loadRemoteItemsByTypes(this.dataSource, types, { limit: limit });
+			const merged = mergeCardsWithRemoteItems(
+				shapedLocal.map((c) => ({ ...c, imageVersion: c.updatedAt, genres: [] as string[], overview: null, runtimeMinutes: null, rating: null })),
+				remote.items,
+				remote.buddyMap,
+			);
+			const addedRemoteCount = Math.max(0, merged.length - shapedLocal.length);
+			return {
+				total: total + addedRemoteCount,
+				items: merged.slice(0, limit),
+			};
+		}
 		return {
 			total,
-			items: await this.access.shape(
-				policy,
-				items.map((item) => this.toCard(item)),
-			),
+			items: shapedLocal,
 		};
 	}
 
@@ -776,19 +935,20 @@ export class MediaHomeService {
 		else query.orderBy("MAX(item.created_at)", "DESC").addOrderBy("MIN(credit.name)", "ASC");
 		query.addOrderBy("credit.person_id", "ASC");
 		const rows = await query.offset(offset).limit(limit).getRawMany<{ id: string; name: string; albumCount: string }>();
-		if (rows.length === 0) return { total: Number(count?.total ?? 0), items: [] };
-		const albums = this.dataSource
-			.getRepository(MediaCredit)
-			.createQueryBuilder("credit")
-			.innerJoinAndMapOne("credit.item", MediaItem, "item", "item.id = credit.item_id AND item.is_placeholder = false AND item.type = 'album'")
-			.where("credit.person_id IN (:...ids)", { ids: rows.map((row) => row.id) })
-			.andWhere("credit.role IN (:...roles)", { roles: ["artist", "albumArtist"] })
-			.orderBy("item.year", "DESC", "NULLS LAST")
-			.addOrderBy("item.title", "ASC");
-		this.access.restrict(albums, "item", policy, { content: true });
-		const credits = await albums.getMany();
+		const albums =
+			rows.length > 0
+				? await this.dataSource
+						.getRepository(MediaCredit)
+						.createQueryBuilder("credit")
+						.innerJoinAndMapOne("credit.item", MediaItem, "item", "item.id = credit.item_id AND item.is_placeholder = false AND item.type = 'album'")
+						.where("credit.person_id IN (:...ids)", { ids: rows.map((row) => row.id) })
+						.andWhere("credit.role IN (:...roles)", { roles: ["artist", "albumArtist"] })
+						.orderBy("item.year", "DESC", "NULLS LAST")
+						.addOrderBy("item.title", "ASC")
+						.getMany()
+				: [];
 		const covers = new Map<string, Array<{ itemId: string; index: number; version: Date }>>();
-		for (const credit of credits) {
+		for (const credit of albums) {
 			const item = (credit as MediaCredit & { item: MediaItem }).item;
 			const index = imageIndex(item.images, ["poster", "thumb", "backdrop"]);
 			const images = covers.get(credit.personId) ?? [];
@@ -797,7 +957,41 @@ export class MediaHomeService {
 				covers.set(credit.personId, images);
 			}
 		}
-		return { total: Number(count?.total ?? 0), items: rows.map((row) => ({ id: row.id, name: row.name, albumCount: Number(row.albumCount), covers: covers.get(row.id) ?? [] })) };
+
+		const artistMap = new Map<string, { id: string; name: string; albumCount: number; covers: Array<{ itemId: string; index: number; version: Date }> }>();
+		for (const row of rows) {
+			artistMap.set(row.id, { id: row.id, name: row.name, albumCount: Number(row.albumCount), covers: covers.get(row.id) ?? [] });
+		}
+
+		let addedRemoteArtists = 0;
+		if (offset === 0) {
+			const remoteAlbums = await loadRemoteItemsByTypes(this.dataSource, ["album"]);
+			for (const r of remoteAlbums.items) {
+				const artistName = textOf(r.metadata?.albumArtist ?? r.metadata?.artist);
+				if (!artistName) continue;
+				const pid = personIdOf(artistName);
+				const idx = remoteImageIndex(r.images, ["poster", "thumb", "backdrop"]);
+				const existing = artistMap.get(pid);
+				if (existing) {
+					existing.albumCount += 1;
+					if (idx !== null && existing.covers.length < 4) {
+						existing.covers.push({ itemId: r.id, index: idx, version: r.remoteUpdatedAt });
+					}
+				} else {
+					addedRemoteArtists += 1;
+					artistMap.set(pid, {
+						id: pid,
+						name: artistName,
+						albumCount: 1,
+						covers: idx !== null ? [{ itemId: r.id, index: idx, version: r.remoteUpdatedAt }] : [],
+					});
+				}
+			}
+		}
+
+		const merged = [...artistMap.values()];
+		if (sort === "title") merged.sort((a, b) => a.name.localeCompare(b.name));
+		return { total: Number(count?.total ?? 0) + addedRemoteArtists, items: merged.slice(0, limit) };
 	}
 
 	/** Everything a person is credited on (albums, movies, shows), grouped by role, matched by name ignoring case. */
@@ -817,9 +1011,6 @@ export class MediaHomeService {
 		const creditQuery = this.dataSource.getRepository(MediaCredit).createQueryBuilder("credit").innerJoinAndMapOne("credit.item", MediaItem, "item", "item.id = credit.item_id AND item.is_placeholder = false").where("credit.person_id = :id", { id: id.toLowerCase() }).orderBy("item.year", "DESC", "NULLS LAST").addOrderBy("COALESCE(item.sort_title, item.title)", "ASC");
 		this.access.restrict(creditQuery, "item", policy, { content: true });
 		const credits = await creditQuery.getMany();
-		if (credits.length === 0) {
-			throw new NotFound("Person not found.");
-		}
 		const groups = new Map<string, Map<string, HomeCard & { detail: string | null }>>();
 		for (const credit of credits) {
 			const item = (credit as MediaCredit & { item: MediaItem }).item;
@@ -828,16 +1019,68 @@ export class MediaHomeService {
 			cards.set(item.id, { ...this.toCard(item), detail: credit.detail || null });
 			groups.set(role, cards);
 		}
+
+		let personName: string | null = credits[0]?.name ?? null;
+		let remoteHasImage = false;
+		const remoteItems = await loadRemoteItemsByTypes(this.dataSource, TOP_LEVEL_TYPES);
+		const targetPid = id.toLowerCase();
+		for (const r of remoteItems.items) {
+			const buddyName = remoteItems.buddyMap.get(r.buddyServerId)?.name ?? "Buddy Server";
+			const toRemoteGroupCard = (detail: string | null): HomeCard & { detail: string | null } => ({
+				id: r.id,
+				type: r.type,
+				title: r.title,
+				year: r.year,
+				poster: remoteImageIndex(r.images, ["poster"]),
+				backdrop: remoteImageIndex(r.images, ["backdrop", "thumb"]),
+				posterBlurhash: remoteImageBlurhash(r.images, ["poster"]),
+				backdropBlurhash: remoteImageBlurhash(r.images, ["backdrop", "thumb"]),
+				logo: remoteImageIndex(r.images, ["logo"]),
+				updatedAt: r.remoteUpdatedAt,
+				detail,
+				sources: [{ kind: "buddy" as const, label: buddyName, itemId: r.id, buddyServerId: r.buddyServerId, remoteItemId: r.remoteItemId }],
+			} as HomeCard & { detail: string | null });
+
+			const artistName = textOf(r.metadata?.albumArtist ?? r.metadata?.artist);
+			if (artistName && personIdOf(artistName) === targetPid) {
+				personName ??= artistName;
+				const cards = groups.get("artist") ?? new Map<string, HomeCard & { detail: string | null }>();
+				cards.set(r.id, toRemoteGroupCard(null));
+				groups.set("artist", cards);
+			}
+
+			for (const [groupRole, rawList] of [
+				["actor", r.metadata?.cast],
+				["crew", r.metadata?.crew],
+			] as const) {
+				if (!Array.isArray(rawList)) continue;
+				for (const entry of rawList) {
+					const obj = entry as { name?: unknown; role?: unknown; detail?: unknown; fallbackImage?: unknown } | null;
+					if (typeof obj?.name !== "string" || personIdOf(obj.name) !== targetPid) continue;
+					personName ??= obj.name;
+					if (allowedPersonImage(obj.fallbackImage)) remoteHasImage = true;
+					const roleKey = groupRole === "crew" && typeof obj.role === "string" && obj.role ? obj.role.toLowerCase() : groupRole;
+					const cards = groups.get(roleKey) ?? new Map<string, HomeCard & { detail: string | null }>();
+					const detailText = typeof obj.detail === "string" ? obj.detail : typeof obj.role === "string" && groupRole === "actor" ? obj.role : null;
+					cards.set(r.id, toRemoteGroupCard(detailText));
+					groups.set(roleKey, cards);
+				}
+			}
+		}
+
+		if (!personName || groups.size === 0) {
+			throw new NotFound("Person not found.");
+		}
 		const rank = (role: string) => {
 			const index = ROLE_ORDER.indexOf(role);
 			return index === -1 ? ROLE_ORDER.length : index;
 		};
 		const kind = groups.has("artist") ? "artist" : "film";
-		const stored = await this.profileOf(credits[0].personId, credits[0].name, kind);
+		const stored = await this.profileOf(targetPid, personName, kind);
 		return {
-			id: credits[0].personId,
-			name: credits[0].name,
-			hasImage: credits.some((credit) => allowedPersonImage(credit.image) !== null) || allowedPersonImage(stored?.image) !== null,
+			id: targetPid,
+			name: personName,
+			hasImage: remoteHasImage || credits.some((credit) => allowedPersonImage(credit.image) !== null) || allowedPersonImage(stored?.image) !== null,
 			profile: stored ? toProfileView(stored) : null,
 			groups: [...groups.entries()].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b)).map(([role, cards]) => ({ role, items: [...cards.values()] })),
 		};
@@ -964,15 +1207,12 @@ export class MediaHomeService {
 	private async libraries(policy: AccessPolicy): Promise<HomeLibrary[]> {
 		const all = await this.dataSource.getRepository(MediaLibrary).find({ order: { name: "ASC" } });
 		const libraries = policy.enforced && policy.libraryIds ? all.filter((library) => policy.libraryIds?.includes(library.id)) : all;
-		if (libraries.length === 0) {
-			return [];
-		}
 
 		const countQuery = this.dataSource.getRepository(MediaItem).createQueryBuilder("item").select("item.library_id", "libraryId").addSelect("COUNT(*)", "count").where("item.is_placeholder = false").andWhere("item.type IN (:...types)", { types: TOP_LEVEL_TYPES }).groupBy("item.library_id");
-		const counts = await this.access.restrict(countQuery, "item", policy).getRawMany<{ libraryId: string; count: string }>();
+		const counts = libraries.length > 0 ? await this.access.restrict(countQuery, "item", policy).getRawMany<{ libraryId: string; count: string }>() : [];
 		const countByLibrary = new Map(counts.map((row) => [row.libraryId, Number(row.count)]));
 
-		return Promise.all(
+		const localHomeLibs: HomeLibrary[] = await Promise.all(
 			libraries.map(async (library) => {
 				const recentQuery = this.dataSource.getRepository(MediaItem).createQueryBuilder("item").select(["item.id", "item.images", "item.updatedAt"]).where("item.library_id = :libraryId", { libraryId: library.id }).andWhere("item.is_placeholder = false").andWhere("item.type IN (:...types)", { types: TOP_LEVEL_TYPES }).orderBy("item.created_at", "DESC").limit(12);
 				const recent = await this.access.restrict(recentQuery, "item", policy, { content: true }).getMany();
@@ -994,6 +1234,45 @@ export class MediaHomeService {
 				};
 			}),
 		);
+
+		const connectedBuddies = await this.dataSource.getRepository(BuddyServer).findBy({ status: "connected" });
+		if (connectedBuddies.length === 0) {
+			return localHomeLibs;
+		}
+		const remoteLibs = await this.dataSource.getRepository(RemoteMediaLibrary).findBy({
+			buddyServerId: In(connectedBuddies.map((b) => b.id)),
+			available: true,
+		});
+		const seenKeys = new Set(localHomeLibs.map((l) => `${l.type}:${l.name.toLowerCase()}`));
+		for (const rLib of remoteLibs) {
+			const key = `${rLib.type}:${rLib.name.toLowerCase()}`;
+			if (seenKeys.has(key)) continue;
+			seenKeys.add(key);
+			const itemCount = await this.dataSource.getRepository(RemoteMediaItem).count({
+				where: { buddyServerId: rLib.buddyServerId, remoteLibraryId: rLib.remoteLibraryId, available: true },
+			});
+			const recentRemote = await this.dataSource.getRepository(RemoteMediaItem).find({
+				where: { buddyServerId: rLib.buddyServerId, remoteLibraryId: rLib.remoteLibraryId, available: true, type: In(TOP_LEVEL_TYPES) },
+				order: { remoteUpdatedAt: "DESC" },
+				take: 10,
+			});
+			let cover: HomeLibrary["cover"] = null;
+			for (const rItem of recentRemote) {
+				const idx = remoteImageIndex(rItem.images, ["backdrop", "thumb", "poster"]);
+				if (idx !== null) {
+					cover = { itemId: rItem.id, index: idx, blurhash: remoteImageBlurhash(rItem.images, ["backdrop", "thumb", "poster"]), updatedAt: rItem.remoteUpdatedAt };
+					break;
+				}
+			}
+			localHomeLibs.push({
+				id: rLib.id,
+				name: rLib.name,
+				type: rLib.type,
+				itemCount,
+				cover,
+			});
+		}
+		return localHomeLibs;
 	}
 
 	/** Newest items first; with a user, titles they have marked (or finished) watching are left out. */

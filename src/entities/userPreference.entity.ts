@@ -28,6 +28,12 @@ export class UserPreference {
 	@Column({ name: "profile_visibility", type: "varchar", length: 16, default: "public" })
 	profileVisibility!: "public" | "hidden" | "friends";
 
+	@Column({ name: "allow_federation_discovery", type: "boolean", default: true })
+	allowFederationDiscovery!: boolean;
+
+	@Column({ name: "share_presence_with_buddies", type: "boolean", default: true })
+	sharePresenceWithBuddies!: boolean;
+
 	@UpdateDateColumn({ name: "updated_at", type: "timestamptz" })
 	updatedAt!: Date;
 }

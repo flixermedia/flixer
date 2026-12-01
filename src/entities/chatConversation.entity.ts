@@ -34,4 +34,10 @@ export class ChatConversation {
 
 	@Column({ name: "encryption_mode", type: "text", default: "plaintext" })
 	encryptionMode!: string;
+
+	@Column({ name: "federation_origin_server_id", type: "uuid", nullable: true })
+	federationOriginServerId!: string | null;
+
+	@Column({ name: "federation_conversation_id", type: "uuid", nullable: true })
+	federationConversationId!: string | null;
 }

@@ -23,7 +23,7 @@ if party.lastCommandId == command.commandId then
 end
 local count = redis.call('INCR', rateLimitKey)
 if count == 1 then redis.call('EXPIRE', rateLimitKey, 5) end
-if count > 30 then return cjson.encode({error='control-rate-limited'}) end
+if count > 60 then return cjson.encode({error='control-rate-limited'}) end
 
 -- Advance the current position to Redis time before applying the command.
 local time = redis.call('TIME')

@@ -2,9 +2,11 @@ import { Inject, Injectable, logger } from "@tsed/di";
 import { BadRequest, Conflict, Forbidden, NotFound, TooManyRequests } from "@tsed/exceptions";
 import { createPublicKey, randomUUID, verify } from "node:crypto";
 import { DataSource, EntityManager, In, IsNull, Not } from "typeorm";
+import { BuddyServer } from "../entities/buddyServer.entity.js";
 import { ChatMember as ChatMemberEntity, ChatMessage as ChatMessageEntity } from "../entities/chat.entity.js";
 import { ChatConversation as ChatConversationEntity } from "../entities/chatConversation.entity.js";
 import { ChatMlsDevice, ChatMlsHistoryBackup, ChatMlsKeyPackage, ChatMlsWelcome } from "../entities/chatMls.entity.js";
+import { ChatRemoteMember } from "../entities/chatRemoteMember.entity.js";
 import { IssueReport } from "../entities/issueReport.entity.js";
 import { Notification } from "../entities/notification.entity.js";
 import { Setting } from "../entities/setting.entity.js";
@@ -116,6 +118,7 @@ export function cleanName(text: unknown): string {
 }
 
 const avatarUrl = (file: string | null) => (file ? `/auth/avatars/${file}` : null);
+const normalizeRemoteAvatarUrl = (url: string | null | undefined) => (url?.startsWith("/api/social/federation/") ? url.slice(4) : (url ?? null));
 
 interface PersonRow {
 	id: string;
@@ -141,6 +144,10 @@ interface MessageRow {
 	username: string | null;
 	display_name: string | null;
 	avatar_file: string | null;
+	remote_username?: string | null;
+	remote_display_name?: string | null;
+	remote_avatar_url?: string | null;
+	remote_server_name?: string | null;
 }
 
 const messageOf = (row: MessageRow): ChatMessage => ({
@@ -150,7 +157,15 @@ const messageOf = (row: MessageRow): ChatMessage => ({
 	kind: row.kind,
 	encrypted: row.encrypted,
 	body: row.body,
-	sender: row.username ? personOf({ id: "", username: row.username, display_name: row.display_name, avatar_file: row.avatar_file }) : null,
+	sender: row.username
+		? personOf({ id: "", username: row.username, display_name: row.display_name, avatar_file: row.avatar_file })
+		: row.remote_username
+			? {
+					username: `${row.remote_username}@${row.remote_server_name || "Buddy"}`,
+					displayName: row.remote_display_name || row.remote_username,
+					avatarUrl: normalizeRemoteAvatarUrl(row.remote_avatar_url),
+				}
+			: null,
 	createdAt: row.created_at.toISOString(),
 });
 
@@ -163,6 +178,11 @@ export class ChatService {
 	private readonly recentSends = new Map<string, number[]>();
 	private readonly loggedCallIds = new Map<string, number>();
 	private readonly listeners = new Set<(userIds: string[], event: ChatEvent) => void>();
+	private federatedSendHook?: (userId: string, conversationId: string, messageId: string, body: string) => Promise<void>;
+
+	setFederatedSendHook(hook: (userId: string, conversationId: string, messageId: string, body: string) => Promise<void>): void {
+		this.federatedSendHook = hook;
+	}
 	private readonly presenceMap = new Map<string, { status: "online" | "away"; updatedAt: number; viaSocket: boolean }>();
 	private supportTicketMessageHandler?: (conversationId: string, body: string) => Promise<void>;
 	private supportTicketSyncHandler?: (conversationId: string) => Promise<void>;
@@ -185,6 +205,11 @@ export class ChatService {
 		return () => this.listeners.delete(listener);
 	}
 
+	/** Dispatches a federated chat event to connected local socket listeners. */
+	emitFederatedEvent(userIds: string[], event: ChatEvent): void {
+		this.publish(userIds, event);
+	}
+
 	private publish(userIds: string[], event: ChatEvent): void {
 		if (userIds.length === 0) {
 			return;
@@ -204,7 +229,27 @@ export class ChatService {
 	}
 
 	private messageQuery() {
-		return this.dataSource.getRepository(ChatMessageEntity).createQueryBuilder("m").leftJoin(User, "u", "u.id = m.userId").leftJoin(UserPreference, "up", "up.userId = u.id").select("m.id", "id").addSelect("m.sequence", "sequence").addSelect("m.conversationId", "conversation_id").addSelect("m.kind", "kind").addSelect("m.encrypted", "encrypted").addSelect("m.body", "body").addSelect("m.createdAt", "created_at").addSelect("u.username", "username").addSelect("u.displayName", "display_name").addSelect("up.avatarFile", "avatar_file");
+		return this.dataSource
+			.getRepository(ChatMessageEntity)
+			.createQueryBuilder("m")
+			.leftJoin(User, "u", "u.id = m.userId")
+			.leftJoin(UserPreference, "up", "up.userId = u.id")
+			.leftJoin(ChatRemoteMember, "rm", "rm.conversationId = m.conversationId AND rm.remoteUserId = m.originUserId")
+			.leftJoin(BuddyServer, "bs", "bs.id = rm.buddyServerId")
+			.select("m.id", "id")
+			.addSelect("m.sequence", "sequence")
+			.addSelect("m.conversationId", "conversation_id")
+			.addSelect("m.kind", "kind")
+			.addSelect("m.encrypted", "encrypted")
+			.addSelect("m.body", "body")
+			.addSelect("m.createdAt", "created_at")
+			.addSelect("u.username", "username")
+			.addSelect("u.displayName", "display_name")
+			.addSelect("up.avatarFile", "avatar_file")
+			.addSelect("rm.username", "remote_username")
+			.addSelect("rm.displayName", "remote_display_name")
+			.addSelect("rm.avatarUrl", "remote_avatar_url")
+			.addSelect("bs.name", "remote_server_name");
 	}
 
 	/** Tells members (plus anyone just removed) to refresh a conversation. */
@@ -845,6 +890,9 @@ export class ChatService {
 		if (!encrypted && this.supportTicketMessageHandler) {
 			void this.supportTicketMessageHandler(id, body).catch((error: unknown) => logger().warn("Could not mirror chat message to support ticket.", error));
 		}
+		if (!encrypted && this.federatedSendHook) {
+			void this.federatedSendHook(userId, id, messageId, body).catch((error: unknown) => logger().warn("Could not dispatch federated chat message.", error));
+		}
 		return message;
 	}
 
@@ -900,7 +948,7 @@ export class ChatService {
 	}
 
 	async usernameForUser(userId: string): Promise<string | null> {
-		const user = await this.dataSource.getRepository(User).findOne({ select: { username: true }, where: { id: userId } });
+		const user = await this.dataSource.getRepository(User).findOne({ select: { id: true, username: true }, where: { id: userId } });
 		return user?.username ?? null;
 	}
 
@@ -1066,6 +1114,28 @@ export class ChatService {
 			const list = membersBy.get(row.conversation_id) ?? [];
 			list.push({ ...personOf(row), role: row.role });
 			membersBy.set(row.conversation_id, list);
+		}
+		const remoteMembers = await this.dataSource
+			.getRepository(ChatRemoteMember)
+			.createQueryBuilder("rm")
+			.leftJoin(BuddyServer, "bs", "bs.id = rm.buddyServerId")
+			.select("rm.conversationId", "conversation_id")
+			.addSelect("rm.username", "username")
+			.addSelect("rm.displayName", "display_name")
+			.addSelect("rm.avatarUrl", "avatar_url")
+			.addSelect("rm.role", "role")
+			.addSelect("bs.name", "server_name")
+			.where("rm.conversationId IN (:...ids)", { ids })
+			.getRawMany<{ conversation_id: string; username: string; display_name: string | null; avatar_url: string | null; role: "owner" | "member"; server_name: string | null }>();
+		for (const rm of remoteMembers) {
+			const list = membersBy.get(rm.conversation_id) ?? [];
+			list.push({
+				username: `${rm.username}@${rm.server_name || "Buddy"}`,
+				displayName: rm.display_name || rm.username,
+				avatarUrl: normalizeRemoteAvatarUrl(rm.avatar_url),
+				role: rm.role,
+			});
+			membersBy.set(rm.conversation_id, list);
 		}
 		const lastBy = new Map((lastMessages as MessageRow[]).map((row) => [row.conversation_id, messageOf(row)]));
 		const unreadBy = new Map((unread as Array<{ conversation_id: string; n: number }>).map((row) => [row.conversation_id, row.n]));

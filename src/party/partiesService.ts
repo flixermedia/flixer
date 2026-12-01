@@ -189,6 +189,21 @@ export class PartiesService {
 		return this.refreshMembers(id);
 	}
 
+	/** Reads a party snapshot for server-to-server federation access checks without local user JWT checks. */
+	async getSnapshot(id: string): Promise<PartySnapshot> {
+		return this.require(id);
+	}
+
+	/** Applies federated remote participant presence using the same atomic Redis Lua script. */
+	async federatedPresence(
+		id: string,
+		action: "join" | "leave" | "renew",
+		connectionId: string,
+		person: PartyPerson,
+	): Promise<{ party: PartySnapshot; serverTime: number }> {
+		return this.presence(id, action, { presenceId: connectionId, person } as LocalConnection);
+	}
+
 	async hostedBy(userId: string): Promise<PartySummary | null> {
 		const id = await this.partyRedis.commands.get(this.hostKey(userId));
 		if (!id) return null;

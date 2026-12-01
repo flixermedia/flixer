@@ -1,5 +1,6 @@
 import { In, type DataSource } from "typeorm";
 import { MediaItem, type MediaItemType } from "../../entities/mediaItem.entity.js";
+import { RemoteMediaItem } from "../../entities/remoteMediaItem.entity.js";
 
 /** A library item shown as a card on a profile, favourites list or playlist. */
 export interface SocialItem {
@@ -70,10 +71,71 @@ export async function loadSocialItems(dataSource: DataSource, ids: string[], at?
 	const seriesList = seriesIds.length > 0 ? await repo.findBy({ id: In(seriesIds) }) : [];
 	const seriesById = new Map(seriesList.map((series) => [series.id, series]));
 
+	const missingIds = ids.filter((id) => !byId.has(id));
+	const remoteById = new Map<string, RemoteMediaItem>();
+	const remoteParentByKey = new Map<string, RemoteMediaItem>();
+	const remoteSeriesByKey = new Map<string, RemoteMediaItem>();
+	if (missingIds.length > 0) {
+		const remoteRepo = dataSource.getRepository(RemoteMediaItem);
+		const remoteItems = await remoteRepo.find({ where: { id: In(missingIds), available: true } });
+		for (const r of remoteItems) remoteById.set(r.id, r);
+		const remoteParentIds = [...new Set(remoteItems.filter((r) => (r.type === "track" || r.type === "episode") && r.parentId).map((r) => r.parentId as string))];
+		if (remoteParentIds.length > 0) {
+			const remoteParents = await remoteRepo.find({ where: { remoteItemId: In(remoteParentIds), available: true } });
+			for (const p of remoteParents) remoteParentByKey.set(`${p.buddyServerId}:${p.remoteItemId}`, p);
+			const remoteSeriesIds = [...new Set(remoteParents.filter((p) => p.type === "season" && p.parentId).map((p) => p.parentId as string))];
+			if (remoteSeriesIds.length > 0) {
+				const remoteSeries = await remoteRepo.find({ where: { remoteItemId: In(remoteSeriesIds), available: true } });
+				for (const s of remoteSeries) remoteSeriesByKey.set(`${s.buddyServerId}:${s.remoteItemId}`, s);
+			}
+		}
+	}
+
 	const cards: LoadedSocialItem[] = [];
 	for (const id of ids) {
 		const item = byId.get(id);
 		if (!item) {
+			const remote = remoteById.get(id);
+			if (!remote) continue;
+			const rParent = remote.parentId ? remoteParentByKey.get(`${remote.buddyServerId}:${remote.parentId}`) : undefined;
+			const rAlbum = remote.type === "track" && rParent?.type === "album" ? rParent : null;
+			const rSeries = remote.type === "episode" && rParent?.parentId ? remoteSeriesByKey.get(`${remote.buddyServerId}:${rParent.parentId}`) : undefined;
+
+			let title = remote.title;
+			let subtitle: string | null = remote.year ? String(remote.year) : null;
+			let imageSource: RemoteMediaItem = remote;
+			let index = imageIndexOf(remote.images, ["poster", "thumb", "backdrop"]);
+
+			if (remote.type === "track") {
+				subtitle = [text(remote.metadata?.artist) ?? text(remote.metadata?.albumArtist) ?? (rAlbum ? text(rAlbum.metadata?.artist) ?? text(rAlbum.metadata?.albumArtist) : null), rAlbum?.title].filter(Boolean).join(" · ") || null;
+				if (rAlbum) {
+					imageSource = rAlbum;
+					index = imageIndexOf(rAlbum.images, ["poster", "thumb", "backdrop"]);
+				}
+			} else if (remote.type === "album") {
+				subtitle = [text(remote.metadata?.artist) ?? text(remote.metadata?.albumArtist), remote.year].filter(Boolean).join(" · ") || null;
+			} else if (remote.type === "episode" && rSeries) {
+				const code = rParent?.seasonNumber != null && remote.episodeNumber != null ? `S${rParent.seasonNumber}E${remote.episodeNumber}` : null;
+				title = rSeries.title;
+				subtitle = [code, remote.title].filter(Boolean).join(" · ") || null;
+				imageSource = rSeries;
+				index = imageIndexOf(rSeries.images, ["poster", "thumb", "backdrop"]);
+			}
+
+			cards.push({
+				id: remote.id,
+				type: remote.type,
+				title,
+				subtitle,
+				year: remote.year,
+				imageItemId: imageSource.id,
+				imageIndex: index,
+				imageUpdatedAt: imageSource.updatedAt,
+				updatedAt: remote.updatedAt,
+				...(at?.has(id) ? { at: at.get(id) } : {}),
+				raw: remote as unknown as MediaItem,
+				album: rAlbum as unknown as MediaItem | null,
+			});
 			continue;
 		}
 		const parent = item.parentId ? parentById.get(item.parentId) : undefined;

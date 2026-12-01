@@ -75,6 +75,25 @@ import { InvitationServer } from "../entities/invitationServer.entity.js";
 import { InvitationUsage } from "../entities/invitationUsage.entity.js";
 import { UserLinkedAccount } from "../entities/userLinkedAccount.entity.js";
 import { MusicQueueItem, MusicQueueState } from "../entities/musicQueue.entity.js";
+import { BuddyIdentity } from "../entities/buddyIdentity.entity.js";
+import { BuddyInvitation } from "../entities/buddyInvitation.entity.js";
+import { BuddyMediaTransfer } from "../entities/buddyMediaTransfer.entity.js";
+import { BuddyServer } from "../entities/buddyServer.entity.js";
+import { BuddyPermission } from "../entities/buddyPermission.entity.js";
+import { BuddyAuditLog } from "../entities/buddyAuditLog.entity.js";
+import { BuddyNonce } from "../entities/buddyNonce.entity.js";
+import { RemoteMediaLibrary } from "../entities/remoteMediaLibrary.entity.js";
+import { RemoteMediaItem } from "../entities/remoteMediaItem.entity.js";
+import { BuddySyncState } from "../entities/buddySyncState.entity.js";
+import { ChatFederatedOutbox } from "../entities/chatFederatedOutbox.entity.js";
+import { ChatRemoteMember } from "../entities/chatRemoteMember.entity.js";
+import { FederatedCheckoutSession } from "../entities/federatedCheckoutSession.entity.js";
+import { FederatedEntitlement } from "../entities/federatedEntitlement.entity.js";
+import { FederatedFriendship } from "../entities/federatedFriendship.entity.js";
+import { RemoteUser } from "../entities/remoteUser.entity.js";
+import { UserBlock } from "../entities/userBlock.entity.js";
+import { BuddyPlaybackSession } from "../entities/buddyPlaybackSession.entity.js";
+import { BuddyCatalogueTombstone } from "../entities/buddyCatalogueTombstone.entity.js";
 
 export const ENTITIES = [
 	User,
@@ -175,4 +194,23 @@ export const ENTITIES = [
 	UserLinkedAccount,
 	MusicQueueItem,
 	MusicQueueState,
+	BuddyIdentity,
+	BuddyInvitation,
+	BuddyServer,
+	BuddyPermission,
+	BuddyAuditLog,
+	BuddyNonce,
+	RemoteMediaLibrary,
+	RemoteMediaItem,
+	BuddySyncState,
+	BuddyPlaybackSession,
+	BuddyCatalogueTombstone,
+	RemoteUser,
+	FederatedFriendship,
+	UserBlock,
+	ChatRemoteMember,
+	ChatFederatedOutbox,
+	FederatedCheckoutSession,
+	FederatedEntitlement,
+	BuddyMediaTransfer,
 ];

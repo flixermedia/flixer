@@ -23,15 +23,24 @@ import { cleanupExpiredOidcArtifacts } from "../api/oidc/oidcCleanup.js";
 import { isInvitesOnlyMode } from "../config/runtimeMode.js";
 import { PageBuilderService } from "../api/appearance/pageBuilderService.js";
 import { PermissionAlertService } from "../api/notifications/permissionAlertService.js";
+import { BuddyAuditService } from "../api/buddies/buddyAuditService.js";
+import { BuddyManagementService } from "../api/buddies/buddyManagementService.js";
+import { BuddyMessagingAndCallsService } from "../api/buddies/buddyMessagingAndCallsService.js";
+import { BuddyReplayService } from "../api/buddies/buddyReplayService.js";
+import { BuddySyncService } from "../api/buddies/buddySyncService.js";
 
 const PAYMENTS_RENEWAL_JOB = "payments-renewals";
 const ANALYTICS_RETENTION_JOB = "analytics-retention";
 const PAGE_PUBLICATION_JOB = "page-publication";
+const BUDDY_HEALTH_JOB = "buddy-health";
+const BUDDY_SYNC_JOB = "buddy-sync";
+const BUDDY_SYNC_CHUNK_JOB = "buddy-sync-chunk";
+const BUDDY_CHAT_OUTBOX_JOB = "buddy-chat-outbox";
 
 const SESSION_CLEANUP_CRON = "0 * * * *";
 const PG_BOSS_CONNECTION_POOL_SIZE = 2;
 const SCHEDULER_SHUTDOWN_TIMEOUT_MS = 30_000;
-const SUPPORTED_JOB_QUEUES = new Set([SESSION_CLEANUP_JOB, PAYMENTS_RENEWAL_JOB, ANALYTICS_RETENTION_JOB, INVITE_EXPIRY_JOB, INVITE_EXTERNAL_SYNC_JOB, CLOUD_ENTITLEMENTS_SYNC_JOB, ...ADMIN_SCHEDULED_TASKS.map(({ queue }) => queue)]);
+const SUPPORTED_JOB_QUEUES = new Set([SESSION_CLEANUP_JOB, PAYMENTS_RENEWAL_JOB, ANALYTICS_RETENTION_JOB, INVITE_EXPIRY_JOB, INVITE_EXTERNAL_SYNC_JOB, CLOUD_ENTITLEMENTS_SYNC_JOB, BUDDY_HEALTH_JOB, BUDDY_SYNC_JOB, BUDDY_SYNC_CHUNK_JOB, BUDDY_CHAT_OUTBOX_JOB, ...ADMIN_SCHEDULED_TASKS.map(({ queue }) => queue)]);
 const JOB_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export interface AdminTaskRunStatus {
@@ -74,6 +83,11 @@ export class JobScheduler {
 		private readonly pageBuilder: PageBuilderService,
 		private readonly permissionAlerts: PermissionAlertService,
 		private readonly cloudEntitlements: CloudEntitlementService,
+		private readonly buddyManagement: BuddyManagementService,
+		private readonly buddyReplay: BuddyReplayService,
+		private readonly buddyAudit: BuddyAuditService,
+		private readonly buddySync: BuddySyncService,
+		private readonly buddyMessaging: BuddyMessagingAndCallsService,
 	) {}
 
 	async $onInit(): Promise<void> {
@@ -103,6 +117,7 @@ export class JobScheduler {
 				const [jobError] = await tryCatch(async () => {
 					await cleanupExpiredUserSessions(this.dataSource);
 					await cleanupExpiredOidcArtifacts(this.dataSource);
+					await this.buddyReplay.pruneExpiredNonces();
 				});
 				if (jobError) {
 					logger().error(`Job ${SESSION_CLEANUP_JOB} failed.`, jobError);
@@ -168,6 +183,46 @@ export class JobScheduler {
 				}
 			});
 			await boss.schedule(CLOUD_ENTITLEMENTS_SYNC_JOB, CLOUD_ENTITLEMENTS_SYNC_CRON, undefined, { tz: "UTC" });
+			await boss.createQueue(BUDDY_HEALTH_JOB);
+			await boss.work(BUDDY_HEALTH_JOB, async () => {
+				const [jobError] = await tryCatch(async () => {
+					await this.buddyManagement.checkDueBuddiesHealth();
+					await this.buddyAudit.pruneOlderThan(90);
+				});
+				if (jobError) {
+					logger().error(`Job ${BUDDY_HEALTH_JOB} failed.`, jobError);
+					this.sentryService.captureException(jobError);
+					throw jobError;
+				}
+			});
+			await boss.schedule(BUDDY_HEALTH_JOB, "*/5 * * * *");
+			await boss.createQueue(BUDDY_SYNC_JOB);
+			await boss.work(BUDDY_SYNC_JOB, async () => {
+				const [jobError] = await tryCatch(() => this.buddySync.syncAllConnectedBuddies());
+				if (jobError) {
+					logger().error(`Job ${BUDDY_SYNC_JOB} failed.`, jobError);
+					this.sentryService.captureException(jobError);
+					throw jobError;
+				}
+			});
+			await boss.schedule(BUDDY_SYNC_JOB, "*/15 * * * *");
+			await boss.createQueue(BUDDY_SYNC_CHUNK_JOB);
+			await boss.work<{ buddyServerId?: string }>(BUDDY_SYNC_CHUNK_JOB, async (jobs) => {
+				for (const job of jobs) {
+					const buddyId = job.data?.buddyServerId;
+					if (buddyId) {
+						await this.buddySync.syncBuddyCatalogue(buddyId);
+					}
+				}
+			});
+			this.buddySync.setChunkEnqueuer(async (buddyServerId) => {
+				await boss.send(BUDDY_SYNC_CHUNK_JOB, { buddyServerId }, { singletonKey: buddyServerId });
+			});
+			await boss.createQueue(BUDDY_CHAT_OUTBOX_JOB);
+			await boss.work(BUDDY_CHAT_OUTBOX_JOB, async () => {
+				await this.buddyMessaging.processPendingOutbox();
+			});
+			await boss.schedule(BUDDY_CHAT_OUTBOX_JOB, "* * * * *");
 			if (!isInvitesOnlyMode()) {
 				for (const task of ADMIN_SCHEDULED_TASKS) {
 					await boss.createQueue(task.queue, { expireInSeconds: 24 * 60 * 60, retryLimit: 2 });
