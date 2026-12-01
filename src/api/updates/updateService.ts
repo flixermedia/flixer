@@ -11,19 +11,24 @@ import { DefaultDataSource } from "../../datasources/defaultDataSource.datasourc
 import { Setting } from "../../entities/setting.entity.js";
 import { User } from "../../entities/user.entity.js";
 import { NotificationService } from "../notifications/notificationService.js";
+import { CloudEntitlementService } from "../cloud/cloudEntitlementService.js";
 import { UpdaterClient } from "./updaterClient.js";
 
 export { deriveUpdaterToken } from "./updaterClient.js";
 
-const UPDATE_SETTING_KEYS = ["updates_check_enabled", "updates_auto_update", "updates_updater_url"];
+export type UpdateChannel = "stable" | "beta";
+const UPDATES_CHANNEL_SETTING = "updates_channel";
+const BETA_PROGRAM_FEATURE = "beta_program";
+const DEV_TAG_PATTERN = /^dev-[0-9a-f]{7,40}$/;
 
 const COMPONENTS = [
-	{ id: "flixer", label: "API", repo: "flixermedia/flixer" },
-	{ id: "web", label: "Web", repo: "flixermedia/flixer-web" },
-	{ id: "streamer", label: "Streamer", repo: "flixermedia/flixer-streamer" },
-	{ id: "indexer", label: "Indexer", repo: "flixermedia/flixer-indexer" },
-	{ id: "ai", label: "AI", repo: "flixermedia/flixer-ai" },
-	{ id: "logger", label: "Logger", repo: "flixermedia/flixer-logger" },
+	{ id: "flixer", label: "API", repo: "flixermedia/flixer", stableImage: "flixermedia/flixer", betaImage: "ghcr.io/flixermedia/flixer-dev" },
+	{ id: "web", label: "Web", repo: "flixermedia/flixer-web", stableImage: "flixermedia/flixer-web", betaImage: "ghcr.io/flixermedia/flixer-web-dev" },
+	{ id: "streamer", label: "Streamer", repo: "flixermedia/flixer-streamer", stableImage: "flixermedia/flixer-streamer", betaImage: "ghcr.io/flixermedia/flixer-streamer-dev" },
+	{ id: "indexer", label: "Indexer", repo: "flixermedia/flixer-indexer", stableImage: "flixermedia/flixer-indexer", betaImage: "ghcr.io/flixermedia/flixer-indexer-dev" },
+	{ id: "ai", label: "AI", repo: "flixermedia/flixer-ai", stableImage: "flixermedia/flixer-ai", betaImage: "ghcr.io/flixermedia/flixer-ai-dev" },
+	{ id: "logger", label: "Logger", repo: "flixermedia/flixer-logger", stableImage: "flixermedia/flixer-logger", betaImage: "ghcr.io/flixermedia/flixer-logger-dev" },
+	{ id: "updater", label: "Updater", repo: "flixermedia/flixer-updater", stableImage: "flixermedia/flixer-updater", betaImage: "ghcr.io/flixermedia/flixer-updater-dev" },
 ] as const;
 type ComponentId = (typeof COMPONENTS)[number]["id"];
 
@@ -59,6 +64,9 @@ interface UpdateState {
 }
 
 export interface UpdateStatus {
+	channel: UpdateChannel;
+	betaEntitled: boolean;
+	channelDowngradeWarning: string | null;
 	components: ComponentStatus[];
 	updatesAvailable: number;
 	lastCheckedAt: string | null;
@@ -77,11 +85,20 @@ export function parseVersion(value: string | null | undefined): number[] | null 
 }
 
 /** True when `latest` is a newer release than `installed`; development builds never count as outdated. */
-export function isNewer(latest: string | null | undefined, installed: string | null | undefined): boolean {
+export function isNewer(latest: string | null | undefined, installed: string | null | undefined, channel: UpdateChannel = "stable"): boolean {
 
+	if (channel === "beta") {
+		return Boolean(latest && DEV_TAG_PATTERN.test(latest.trim()) && installed?.trim() !== latest.trim());
+	}
 	const a = parseVersion(latest);
+	if (!a) {
+		return false;
+	}
+	if (installed && DEV_TAG_PATTERN.test(installed.trim())) {
+		return true;
+	}
 	const b = parseVersion(installed);
-	if (!a || !b) {
+	if (!b) {
 		return false;
 	}
 	for (let i = 0; i < 3; i += 1) {
@@ -101,13 +118,14 @@ export function isNewer(latest: string | null | undefined, installed: string | n
 @Injectable()
 export class UpdateService {
 
-	private latestCache: { at: number; versions: Partial<Record<ComponentId, string>> } | null = null;
+	private latestCache: { channel: UpdateChannel; at: number; versions: Partial<Record<ComponentId, string>> } | null = null;
 	private timer: ReturnType<typeof setInterval> | undefined;
 
 	constructor(
 		@Inject(DefaultDataSource) private readonly dataSource: DataSource,
 		private readonly notifications: NotificationService,
 		private readonly updater: UpdaterClient,
+		private readonly cloudEntitlements?: CloudEntitlementService,
 	) {}
 
 	$onReady(): void {
@@ -120,9 +138,42 @@ export class UpdateService {
 		clearInterval(this.timer);
 	}
 
+	async getChannel(): Promise<UpdateChannel> {
+		const raw = await this.settingValue(UPDATES_CHANNEL_SETTING);
+		return raw === "beta" ? "beta" : "stable";
+	}
+
+	async setChannel(channel: UpdateChannel): Promise<{ channel: UpdateChannel; warning: string | null }> {
+		if (channel !== "stable" && channel !== "beta") {
+			throw new BadRequest("Update channel must be 'stable' or 'beta'.");
+		}
+		const previous = await this.getChannel();
+		if (channel === "beta") {
+			if (!this.cloudEntitlements) {
+				throw new BadRequest("Flixer Cloud is not available to verify Beta Program enrollment.");
+			}
+			await this.cloudEntitlements.requireFeature(BETA_PROGRAM_FEATURE);
+		}
+		await this.upsertSetting(UPDATES_CHANNEL_SETTING, channel);
+		this.latestCache = null;
+		const warning =
+			previous === "beta" && channel === "stable"
+				? "Switched back to stable. If database migrations ran on dev, restore a pre-beta backup before downgrading."
+				: null;
+		return { channel, warning };
+	}
+
 	async status(forceCheck = false): Promise<UpdateStatus> {
-		const [installed, latest] = await Promise.all([this.installedVersions(), this.latestVersions(forceCheck)]);
-		const components = COMPONENTS.map((component): ComponentStatus => {
+		const configuredChannel = await this.getChannel();
+		const betaEntitled = this.cloudEntitlements ? await this.cloudEntitlements.hasFeature(BETA_PROGRAM_FEATURE).catch(() => false) : false;
+		const effectiveChannel: UpdateChannel = configuredChannel === "beta" && betaEntitled ? "beta" : "stable";
+		const updaterState = await this.updaterStatus();
+		const [installed, latest] = await Promise.all([
+			this.installedVersions(updaterState?.version),
+			this.latestVersions(forceCheck, effectiveChannel),
+		]);
+		const visibleComponents = effectiveChannel === "beta" ? COMPONENTS : COMPONENTS.filter((c) => c.id !== "updater");
+		const components = visibleComponents.map((component): ComponentStatus => {
 			const current = installed[component.id];
 			const newest = latest[component.id] ?? null;
 			return {
@@ -131,12 +182,18 @@ export class UpdateService {
 				installed: current ?? null,
 				latest: newest,
 				reachable: current !== undefined,
-				updateAvailable: isNewer(newest, current),
+				updateAvailable: isNewer(newest, current, effectiveChannel),
 			};
 		});
 		const state = await this.readState();
-		const updaterState = await this.updaterStatus();
+		const hasDevInstalled = components.some((c) => Boolean(c.installed && DEV_TAG_PATTERN.test(c.installed)));
 		return {
+			channel: effectiveChannel,
+			betaEntitled,
+			channelDowngradeWarning:
+				effectiveChannel === "stable" && hasDevInstalled
+					? "Running dev builds while on the stable channel. Applying updates will switch to stable images; restore a pre-beta backup if database migrations ran on dev."
+					: null,
 			components,
 			updatesAvailable: components.filter((component) => component.updateAvailable).length,
 			lastCheckedAt: state.lastCheckedAt,
@@ -170,16 +227,32 @@ export class UpdateService {
 		const targets = Object.fromEntries(outdated.map((component) => [component.id, component.latest as string]));
 		const current = Object.fromEntries(
 			status.components.flatMap((component) => {
+				if (component.installed && DEV_TAG_PATTERN.test(component.installed)) {
+					return [[component.id, component.installed]];
+				}
 				const parsed = parseVersion(component.installed);
 				return parsed ? [[component.id, parsed.join(".")]] : [];
 			}),
 		);
-		logger().info(`Starting update: ${outdated.map((component) => `${component.id} ${component.installed} -> ${component.latest}`).join(", ")}.`);
+		const images = Object.fromEntries(
+			outdated.map((component) => {
+				const def = COMPONENTS.find((c) => c.id === component.id)!;
+				return [component.id, status.channel === "beta" ? def.betaImage : def.stableImage];
+			}),
+		);
+		const registryAuth =
+			status.channel === "beta" && this.cloudEntitlements
+				? await this.cloudEntitlements.fetchBetaRegistryToken()
+				: undefined;
+		logger().info(`Starting ${status.channel} update: ${outdated.map((component) => `${component.id} ${component.installed} -> ${component.latest}`).join(", ")}.`);
 		const databaseUrl = appConfig().get("databaseUrl");
 		if (!databaseUrl) {
 			throw new BadRequest("DATABASE_URL is not configured, so the database cannot be backed up.");
 		}
-		const response = await this.updater.call("/v1/update", { method: "POST", body: JSON.stringify({ targets, current, databaseUrl }) });
+		const response = await this.updater.call("/v1/update", {
+			method: "POST",
+			body: JSON.stringify({ channel: status.channel, targets, current, images, ...(registryAuth ? { registryAuth } : {}), databaseUrl }),
+		});
 		const body = (await response.json().catch(() => ({}))) as UpdateRun & { error?: string };
 		if (response.status === 409) {
 			throw new Conflict("An update is already in progress.");
@@ -191,7 +264,7 @@ export class UpdateService {
 	}
 
 	/** The latest run as the updater reports it, or null when the updater is not configured or not reachable. */
-	private async updaterStatus(): Promise<{ run: UpdateRun | null; mode: "compose" | "systemd" | "development" } | null> {
+	private async updaterStatus(): Promise<{ version?: string; run: UpdateRun | null; mode: "compose" | "systemd" | "development" } | null> {
 		if (!this.updater.token()) {
 			return null;
 		}
@@ -200,10 +273,10 @@ export class UpdateService {
 			if (!response.ok) {
 				return null;
 			}
-			const body = (await response.json()) as { mode?: string; state?: { run?: (UpdateRun & { kind?: string }) | null } };
+			const body = (await response.json()) as { version?: string; mode?: string; state?: { run?: (UpdateRun & { kind?: string }) | null } };
 			const run = body.state?.run ?? null;
 			const mode = body.mode === "development" ? "development" : body.mode === "systemd" ? "systemd" : "compose";
-			return { run: run && (run.kind === undefined || run.kind === "update") ? run : null, mode };
+			return { version: body.version, run: run && (run.kind === undefined || run.kind === "update") ? run : null, mode };
 		} catch {
 			return null;
 		}
@@ -247,7 +320,7 @@ export class UpdateService {
 			.catch((error) => logger().warn("Could not notify admins about an update.", error));
 	}
 
-	private async installedVersions(): Promise<Partial<Record<ComponentId, string>>> {
+	private async installedVersions(updaterVersion?: string): Promise<Partial<Record<ComponentId, string>>> {
 		const config = appConfig();
 		const webUrl = (process.env.WEB_INTERNAL_URL?.trim() || "http://web").replace(/\/+$/, "");
 		const read = async (url: string): Promise<string | undefined> => {
@@ -262,16 +335,34 @@ export class UpdateService {
 		const aiUrl = config.get("aiUrl")?.replace(/\/+$/, "");
 		const loggerUrl = (process.env.FLIXER_LOGGER_LOCAL_ENDPOINT?.trim() || (process.env.FLIXER_LOGGER_LOCAL_OWNER_FILE?.trim() ? "http://127.0.0.1:8098" : "")).replace(/\/+$/, "");
 		const [web, streamer, indexer, ai, loggerVersion] = await Promise.all([read(`${webUrl}/version.json`), config.get("streamerInternalUrl") ? read(`${config.get("streamerInternalUrl")!.replace(/\/+$/, "")}/streamer/healthz`) : Promise.resolve(undefined), read(`${config.get("indexerUrl")}/health`), aiUrl ? read(`${aiUrl}/healthz`) : Promise.resolve(undefined), loggerUrl ? read(`${loggerUrl}/api/health/live`) : Promise.resolve(undefined)]);
-		return { flixer: runtimeVersion(), ...(web ? { web } : {}), ...(streamer ? { streamer } : {}), ...(indexer ? { indexer } : {}), ...(ai ? { ai } : {}), ...(loggerVersion ? { logger: loggerVersion } : {}) };
+		return { flixer: runtimeVersion(), ...(web ? { web } : {}), ...(streamer ? { streamer } : {}), ...(indexer ? { indexer } : {}), ...(ai ? { ai } : {}), ...(loggerVersion ? { logger: loggerVersion } : {}), ...(updaterVersion ? { updater: updaterVersion } : {}) };
 	}
 
-	private async latestVersions(force: boolean): Promise<Partial<Record<ComponentId, string>>> {
-		if (!force && this.latestCache && Date.now() - this.latestCache.at < LATEST_CACHE_MS) {
+	private async latestVersions(force: boolean, channel: UpdateChannel = "stable"): Promise<Partial<Record<ComponentId, string>>> {
+		if (!force && this.latestCache && this.latestCache.channel === channel && Date.now() - this.latestCache.at < LATEST_CACHE_MS) {
 			return this.latestCache.versions;
+		}
+		if (channel === "beta" && this.cloudEntitlements) {
+			try {
+				const manifest = await this.cloudEntitlements.fetchBetaManifest();
+				const versions: Partial<Record<ComponentId, string>> = {};
+				for (const component of COMPONENTS) {
+					const entry = manifest.components[component.id];
+					if (entry?.tag && DEV_TAG_PATTERN.test(entry.tag)) {
+						versions[component.id] = entry.tag;
+					}
+				}
+				this.latestCache = { channel, at: Date.now(), versions };
+				await this.writeState({ ...(await this.readState()), lastCheckedAt: new Date().toISOString() });
+				return versions;
+			} catch (error) {
+				logger().warn("Could not fetch beta update manifest from Flixer Cloud.", error);
+				return this.latestCache?.channel === "beta" ? this.latestCache.versions : {};
+			}
 		}
 		const versions: Partial<Record<ComponentId, string>> = {};
 		await Promise.all(
-			COMPONENTS.map(async (component) => {
+			COMPONENTS.filter((c) => c.id !== "updater").map(async (component) => {
 				try {
 					const response = await fetch(`https://api.github.com/repos/${component.repo}/releases/latest`, {
 						headers: { accept: "application/vnd.github+json", "user-agent": `flixer/${flixerVersion}` },
@@ -326,7 +417,7 @@ export class UpdateService {
 				}
 			}),
 		);
-		this.latestCache = { at: Date.now(), versions };
+		this.latestCache = { channel, at: Date.now(), versions };
 		await this.writeState({ ...(await this.readState()), lastCheckedAt: new Date().toISOString() });
 		return versions;
 	}
@@ -364,5 +455,16 @@ export class UpdateService {
 
 	private async writeState(state: UpdateState): Promise<void> {
 		await this.dataSource.getRepository(Setting).update({ key: "updates_state" }, { value: state as never });
+	}
+
+	private async upsertSetting(key: string, value: unknown): Promise<void> {
+		const repo = this.dataSource.getRepository(Setting);
+		const existing = await repo.findOneBy({ key });
+		if (existing) {
+			existing.value = value;
+			await repo.save(existing);
+			return;
+		}
+		await repo.insert({ key, value: value as never, isPublic: false });
 	}
 }

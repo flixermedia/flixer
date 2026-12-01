@@ -1,8 +1,8 @@
 import { Controller } from "@tsed/di";
-import { HeaderParams, QueryParams } from "@tsed/platform-params";
+import { BodyParams, HeaderParams, QueryParams } from "@tsed/platform-params";
 import { Get, Post, Security } from "@tsed/schema";
 import { AuthService } from "../auth/authService.js";
-import { UpdateService } from "./updateService.js";
+import { UpdateService, type UpdateChannel } from "./updateService.js";
 
 /** Which version of each component is running, whether newer releases exist, and applying them. Administrators only. */
 @Controller("/admin/updates")
@@ -18,6 +18,12 @@ export class AdminUpdatesController {
 	async status(@QueryParams("refresh", String) refresh: string | undefined, @HeaderParams("authorization") authorization?: string) {
 		await this.authService.requireAdmin(authorization);
 		return this.updates.status(refresh === "true");
+	}
+
+	@Post("/channel")
+	async setChannel(@BodyParams("channel") channel: UpdateChannel, @HeaderParams("authorization") authorization?: string) {
+		await this.authService.requireAdminSession(authorization);
+		return this.updates.setChannel(channel);
 	}
 
 	@Post("/apply")

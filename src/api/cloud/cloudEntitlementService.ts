@@ -458,6 +458,73 @@ export class CloudEntitlementService {
 		}
 	}
 
+	async getValidAccessToken(): Promise<string> {
+		const stored = await this.getSetting<StoredCloudLinkState>(CLOUD_LINK_SETTING);
+		if (!stored) {
+			throw new Forbidden("Flixer Cloud is not connected.");
+		}
+		let accessToken: string;
+		let refreshToken: string;
+		try {
+			accessToken = decryptCloudSecret(stored.accessTokenEncrypted);
+			refreshToken = decryptCloudSecret(stored.refreshTokenEncrypted);
+		} catch {
+			throw new ServiceUnavailable("Stored Flixer Cloud credentials could not be decrypted.");
+		}
+		if (Date.now() + TOKEN_REFRESH_BUFFER_MS >= stored.accessTokenExpiresAt) {
+			const refreshed = await this.postTokenEndpoint({
+				grant_type: "refresh_token",
+				client_id: OAUTH_CLIENT_ID,
+				refresh_token: refreshToken,
+			});
+			accessToken = refreshed.access_token;
+			stored.accessTokenEncrypted = encryptCloudSecret(accessToken);
+			stored.refreshTokenEncrypted = encryptCloudSecret(refreshed.refresh_token);
+			stored.accessTokenExpiresAt = Date.now() + refreshed.expires_in * 1000;
+			await this.setSetting(CLOUD_LINK_SETTING, stored);
+		}
+		return accessToken;
+	}
+
+	async fetchBetaManifest(): Promise<{ channel: "beta"; components: Record<string, { id: string; repo: string; image: string; tag: string; sha: string; committedAt: string | null }> }> {
+		await this.requireFeature("beta_program");
+		const token = await this.getValidAccessToken();
+		const response = await fetch(`${this.getCloudApiUrl()}/serverBetaManifest`, {
+			headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+		});
+		const body = (await response.json().catch(() => ({}))) as {
+			channel?: "beta";
+			components?: Record<string, { id: string; repo: string; image: string; tag: string; sha: string; committedAt: string | null }>;
+			error_description?: string;
+		};
+		if (!response.ok || !body.components) {
+			throw new ServiceUnavailable(body.error_description || `Flixer Cloud returned ${response.status} for beta manifest.`);
+		}
+		return { channel: "beta", components: body.components };
+	}
+
+	async fetchBetaRegistryToken(): Promise<{ registry: string; username: string; token: string; expiresAt: string }> {
+		await this.requireFeature("beta_program");
+		const token = await this.getValidAccessToken();
+		const response = await fetch(`${this.getCloudApiUrl()}/serverBetaRegistryToken`, {
+			method: "POST",
+			headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+			signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+		});
+		const body = (await response.json().catch(() => ({}))) as {
+			registry?: string;
+			username?: string;
+			token?: string;
+			expiresAt?: string;
+			error_description?: string;
+		};
+		if (!response.ok || !body.token || !body.registry || !body.username) {
+			throw new ServiceUnavailable(body.error_description || `Flixer Cloud returned ${response.status} for beta registry token.`);
+		}
+		return { registry: body.registry, username: body.username, token: body.token, expiresAt: body.expiresAt ?? "" };
+	}
+
 	async disconnect(): Promise<CloudEntitlementStatus> {
 		const stored = await this.getSetting<StoredCloudLinkState>(CLOUD_LINK_SETTING);
 		if (stored) {

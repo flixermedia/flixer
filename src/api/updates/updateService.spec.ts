@@ -121,4 +121,60 @@ describe("update versions", () => {
 		expect(isNewer(null, "1.0.0")).toBe(false);
 		expect(isNewer("1.0.0", undefined)).toBe(false);
 	});
+
+	describe("beta channel", () => {
+		afterEach(() => vi.unstubAllGlobals());
+
+		it("compares dev-<sha> tags on beta and allows switching back to stable", () => {
+			expect(isNewer("dev-abc1234", "1.2.3", "beta")).toBe(true);
+			expect(isNewer("dev-def5678", "dev-abc1234", "beta")).toBe(true);
+			expect(isNewer("dev-abc1234", "dev-abc1234", "beta")).toBe(false);
+			expect(isNewer("1.2.3", "dev-abc1234", "stable")).toBe(true);
+		});
+
+		it("gates beta channel selection behind beta_program entitlement", async () => {
+			const repository = { findOneBy: vi.fn().mockResolvedValue(null), save: vi.fn(), insert: vi.fn(), update: vi.fn() };
+			const cloudEntitlements = {
+				requireFeature: vi.fn().mockRejectedValue(new Error("Missing beta_program")),
+				hasFeature: vi.fn().mockResolvedValue(false),
+			};
+			const service = new UpdateService({ getRepository: () => repository } as never, {} as never, { token: () => undefined } as never, cloudEntitlements as never);
+			await expect(service.setChannel("beta")).rejects.toThrow("Missing beta_program");
+			expect(cloudEntitlements.requireFeature).toHaveBeenCalledWith("beta_program");
+		});
+
+		it("fetches beta manifest and sends registryAuth + ghcr.io images to updater", async () => {
+			vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 200 })));
+			const repository = {
+				findOneBy: vi.fn().mockImplementation(async ({ key }: { key: string }) => (key === "updates_channel" ? { key, value: "beta" } : null)),
+				update: vi.fn().mockResolvedValue(undefined),
+			};
+			const updater = {
+				token: () => "token",
+				call: vi.fn().mockImplementation(async (path: string) => {
+					if (path === "/v1/status") {
+						return new Response(JSON.stringify({ version: "dev-0000001", mode: "compose", state: { run: null } }));
+					}
+					return new Response(JSON.stringify({ id: "run-1", status: "running", step: "starting", targets: {}, previous: {}, backup: null, error: null, log: [] }));
+				}),
+			};
+			const cloudEntitlements = {
+				hasFeature: vi.fn().mockResolvedValue(true),
+				fetchBetaManifest: vi.fn().mockResolvedValue({
+					channel: "beta",
+					components: {
+						flixer: { id: "flixer", repo: "flixermedia/flixer", image: "ghcr.io/flixermedia/flixer-dev", tag: "dev-abc1234", sha: "abc1234", committedAt: null },
+						updater: { id: "updater", repo: "flixermedia/flixer-updater", image: "ghcr.io/flixermedia/flixer-updater-dev", tag: "dev-def5678", sha: "def5678", committedAt: null },
+					},
+				}),
+				fetchBetaRegistryToken: vi.fn().mockResolvedValue({ registry: "ghcr.io", username: "x-access-token", token: "ghs_test", expiresAt: "2026-12-01T22:00:00Z" }),
+			};
+			const service = new UpdateService({ getRepository: () => repository } as never, {} as never, updater as never, cloudEntitlements as never);
+			const status = await service.status(true);
+			expect(status.channel).toBe("beta");
+			expect(status.betaEntitled).toBe(true);
+			expect(status.components).toContainEqual(expect.objectContaining({ id: "flixer", latest: "dev-abc1234", updateAvailable: true }));
+			expect(status.components).toContainEqual(expect.objectContaining({ id: "updater", installed: "dev-0000001", latest: "dev-def5678", updateAvailable: true }));
+		});
+	});
 });
