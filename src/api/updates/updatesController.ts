@@ -21,9 +21,9 @@ export class AdminUpdatesController {
 	}
 
 	@Post("/channel")
-	async setChannel(@BodyParams("channel") channel: UpdateChannel, @HeaderParams("authorization") authorization?: string) {
+	async setChannel(@BodyParams("channel") channel: string, @HeaderParams("authorization") authorization?: string) {
 		await this.authService.requireAdminSession(authorization);
-		return this.updates.setChannel(channel);
+		return this.updates.setChannel(channel as UpdateChannel);
 	}
 
 	@Post("/apply")
