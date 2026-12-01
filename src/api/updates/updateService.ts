@@ -241,10 +241,13 @@ export class UpdateService {
 				return [component.id, status.channel === "beta" ? def.betaImage : def.stableImage];
 			}),
 		);
-		const registryAuth =
+		const tokenInfo =
 			status.channel === "beta" && this.cloudEntitlements
 				? await this.cloudEntitlements.fetchBetaRegistryToken(status.updaterMode === "systemd" ? "systemd" : "compose")
 				: undefined;
+		const registryAuth = tokenInfo
+			? { registry: tokenInfo.registry, username: tokenInfo.username, token: tokenInfo.token }
+			: undefined;
 		const debAssets =
 			status.channel === "beta" && status.updaterMode === "systemd" && this.latestCache?.debAssets
 				? Object.fromEntries(
