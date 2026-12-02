@@ -51,3 +51,7 @@ echo -e "${INFO}${YW} Access it using the following URL:${CL}"
 echo -e "${TAB}${GATEWAY}${BGN}http://${IP}${CL}"
 echo -e "${INFO}${YW} To mount host media into an unprivileged CT, run on the Proxmox host:${CL}"
 echo -e "${TAB}${BGN}pct set <CTID> -mp0 /mnt/media,mp=/media,ro=1${CL}"
+if [ -e /dev/dri/renderD128 ]; then
+  echo -e "${INFO}${YW} To enable hardware transcoding (VA-API / Quick Sync), pass /dev/dri into the CT:${CL}"
+  echo -e "${TAB}${BGN}pct set <CTID> -dev0 /dev/dri/renderD128,gid=$(getent group render 2>/dev/null | cut -d: -f3 || echo 104)${CL}"
+fi

@@ -15,6 +15,7 @@
 #   --version <tag>    pin the Flixer image version (default latest)
 #   --ref <git ref>    repo ref to download compose files from (default main)
 #   --ai / --no-ai     enable or disable AI (default enabled)
+#   --gpu <mode>       hardware transcoding passthrough: auto, vaapi, nvidia, or none (default auto)
 #   --smb              set up an SMB share (host, share, user and password are asked for)
 #   --smb-host/--smb-share/--smb-user/--smb-pass <value>   SMB details (implies --smb)
 #   --install-docker   install Docker if it is missing without asking
@@ -43,6 +44,7 @@ START=true
 INSTALL_DOCKER=false
 ENABLE_AI=true
 AI_EXPLICIT=false
+GPU_MODE="${FLIXER_GPU_MODE:-auto}"
 MODE=auto
 INSTALL_OPTIONS=false
 CONFIRM_RESET=false
@@ -69,6 +71,7 @@ while [ $# -gt 0 ]; do
         --ref) REF="${2:?}"; shift 2 ;;
         --ai) ENABLE_AI=true; AI_EXPLICIT=true; INSTALL_OPTIONS=true; shift ;;
         --no-ai) ENABLE_AI=false; AI_EXPLICIT=true; INSTALL_OPTIONS=true; shift ;;
+        --gpu) GPU_MODE="${2:?}"; INSTALL_OPTIONS=true; shift 2 ;;
         --smb) USE_SMB=true; INSTALL_OPTIONS=true; shift ;;
         --smb-host) SMB_HOST="${2:?}"; USE_SMB=true; INSTALL_OPTIONS=true; shift 2 ;;
         --smb-share) SMB_SHARE="${2:?}"; USE_SMB=true; INSTALL_OPTIONS=true; shift 2 ;;
@@ -354,7 +357,25 @@ fetch deploy/docker/init-data.sh
 fetch deploy/docker/manage.sh manage.sh
 fetch deploy/docker/manage.ps1 manage.ps1
 run chmod +x "$INSTALL_DIR/manage.sh"
+case "$GPU_MODE" in
+    auto|vaapi|nvidia|none) ;;
+    *) die "Invalid --gpu mode: $GPU_MODE (use auto, vaapi, nvidia, or none)." ;;
+esac
+EFFECTIVE_GPU="$GPU_MODE"
+if [ "$EFFECTIVE_GPU" = "auto" ]; then
+    EFFECTIVE_GPU="none"
+    if [ "$OS" = "Linux" ]; then
+        if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+            EFFECTIVE_GPU="nvidia"
+        elif ls /dev/dri/renderD* >/dev/null 2>&1; then
+            EFFECTIVE_GPU="vaapi"
+        fi
+    fi
+fi
+
 $USE_SMB && fetch deploy/docker/docker-compose.smb-volume.yml docker-compose.smb-volume.yml
+[ "$EFFECTIVE_GPU" = "vaapi" ] && fetch deploy/docker/docker-compose.gpu-vaapi.yml docker-compose.gpu-vaapi.yml
+[ "$EFFECTIVE_GPU" = "nvidia" ] && fetch deploy/docker/docker-compose.gpu-nvidia.yml docker-compose.gpu-nvidia.yml
 
 # --- .env -------------------------------------------------------------------
 ENV_FILE="$INSTALL_DIR/.env"
@@ -383,12 +404,25 @@ if $write_env; then
             [ -n "$RESET_PROJECT" ] && echo "COMPOSE_PROJECT_NAME=$RESET_PROJECT"
             $ENABLE_AI && echo "COMPOSE_PROFILES=ai"
             [ -n "$FLIXER_VERSION_PIN" ] && echo "FLIXER_VERSION=$FLIXER_VERSION_PIN"
+            COMPOSE_FILES="docker-compose.yml"
             if $USE_SMB; then
-                echo "COMPOSE_FILE=docker-compose.yml:docker-compose.smb-volume.yml"
+                COMPOSE_FILES="$COMPOSE_FILES:docker-compose.smb-volume.yml"
                 echo "SMB_HOST=$SMB_HOST"
                 echo "SMB_SHARE=$SMB_SHARE"
                 echo "SMB_USERNAME=${SMB_USERNAME:-guest}"
                 echo "SMB_PASSWORD=$SMB_PASSWORD"
+            fi
+            if [ "$EFFECTIVE_GPU" = "vaapi" ]; then
+                COMPOSE_FILES="$COMPOSE_FILES:docker-compose.gpu-vaapi.yml"
+                VIDEO_GID="$(getent group video 2>/dev/null | cut -d: -f3 || true)"
+                RENDER_GID="$(getent group render 2>/dev/null | cut -d: -f3 || true)"
+                [ -n "$VIDEO_GID" ] && echo "VIDEO_GID=$VIDEO_GID"
+                [ -n "$RENDER_GID" ] && echo "RENDER_GID=$RENDER_GID"
+            elif [ "$EFFECTIVE_GPU" = "nvidia" ]; then
+                COMPOSE_FILES="$COMPOSE_FILES:docker-compose.gpu-nvidia.yml"
+            fi
+            if [ "$COMPOSE_FILES" != "docker-compose.yml" ]; then
+                echo "COMPOSE_FILE=$COMPOSE_FILES"
             fi
         } >"$ENV_FILE"
         chmod 600 "$ENV_FILE"

@@ -1,0 +1,10 @@
+# Hardware transcoding via Intel Quick Sync / AMD VA-API on Linux hosts.
+#
+#   docker compose -f docker-compose.yml -f deploy/docker/docker-compose.gpu-vaapi.yml up -d
+services:
+    streamer:
+        devices:
+            - /dev/dri:/dev/dri
+        group_add:
+            - "${VIDEO_GID:-44}"
+            - "${RENDER_GID:-107}"

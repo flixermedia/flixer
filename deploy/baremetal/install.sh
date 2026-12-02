@@ -145,6 +145,23 @@ if id flixer >/dev/null 2>&1; then
             as_root usermod -aG "$GID1000_GROUP" flixer || true
         fi
     fi
+    for gpu_grp in video render; do
+        if getent group "$gpu_grp" >/dev/null 2>&1; then
+            as_root usermod -aG "$gpu_grp" flixer || true
+        fi
+    done
+    if [ -d /dev/dri ]; then
+        info "Detected /dev/dri; installing VA-API / Quick Sync transcoding drivers"
+        as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends vainfo mesa-va-drivers || true
+        if [ "$DEB_ARCH" = "amd64" ]; then
+            as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends intel-media-va-driver || true
+        fi
+    fi
+    if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+        ok "NVIDIA GPU detected (NVENC available in Admin > Transcoding)"
+    elif ls /dev/dri/renderD* >/dev/null 2>&1; then
+        ok "Render device detected (VA-API / Quick Sync available in Admin > Transcoding)"
+    fi
     as_root chown flixer:flixer "$DATA_PATH" "$DATA_PATH/mounts"
     as_root chown -R flixer:flixer \
         "$DATA_PATH/advertisements" "$DATA_PATH/avatars" "$DATA_PATH/config" \

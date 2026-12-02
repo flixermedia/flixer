@@ -90,6 +90,19 @@ GID1000_GROUP="$(getent group 1000 | cut -d: -f1 || true)"
 if [ -n "$GID1000_GROUP" ]; then
   usermod -aG "$GID1000_GROUP" flixer || true
 fi
+for gpu_grp in video render; do
+  if getent group "$gpu_grp" >/dev/null 2>&1; then
+    usermod -aG "$gpu_grp" flixer || true
+  fi
+done
+if [ -d /dev/dri ]; then
+  msg_info "Installing GPU / VA-API transcoding drivers"
+  $STD apt-get install -y --no-install-recommends vainfo mesa-va-drivers || true
+  if [ "$ARCH" = "amd64" ]; then
+    $STD apt-get install -y --no-install-recommends intel-media-va-driver || true
+  fi
+  msg_ok "Configured GPU transcoding drivers"
+fi
 
 chown flixer:flixer "$DATA_PATH" "$DATA_PATH/mounts"
 chown -R flixer:flixer \
