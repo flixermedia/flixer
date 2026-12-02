@@ -109,4 +109,82 @@ export class ThemesService {
 		}
 		return { eligible, queued };
 	}
+
+	/** Lists all library movies and series that currently have a downloaded theme song. */
+	async listDownloaded(): Promise<{
+		enabled: boolean;
+		totalEligible: number;
+		totalBytes: number;
+		items: Array<{
+			mediaId: string;
+			title: string;
+			type: "movie" | "series";
+			year: number | null;
+			libraryId: string;
+			tmdbId: string;
+			location: "alongside" | "cache";
+			path: string;
+			sizeBytes: number;
+			updatedAt: string;
+		}>;
+	}> {
+		const enabled = await this.enabled();
+		const repository = this.dataSource.getRepository(MediaItem);
+		let totalEligible = 0;
+		let totalBytes = 0;
+		const downloaded: Array<{
+			mediaId: string;
+			title: string;
+			type: "movie" | "series";
+			year: number | null;
+			libraryId: string;
+			tmdbId: string;
+			location: "alongside" | "cache";
+			path: string;
+			sizeBytes: number;
+			updatedAt: string;
+		}> = [];
+		let lastId = "";
+		for (;;) {
+			const rows = await repository
+				.createQueryBuilder("item")
+				.where("item.type IN (:...types)", { types: ["movie", "series"] })
+				.andWhere("item.is_placeholder = false")
+				.andWhere("item.external_key ~ '^tmdb:[0-9]+$'")
+				.andWhere("item.id > :lastId", { lastId: lastId || "00000000-0000-0000-0000-000000000000" })
+				.orderBy("item.id", "ASC")
+				.take(BATCH_SIZE)
+				.getMany();
+			if (rows.length === 0) break;
+			lastId = rows[rows.length - 1].id;
+			const entries: Array<{ id: string; row: MediaItem; task: IndexerThemeTask }> = [];
+			for (const row of rows) {
+				const task = themeTaskFor(row);
+				if (task) entries.push({ id: row.id, row, task });
+			}
+			totalEligible += entries.length;
+			if (entries.length === 0) continue;
+			const found = await this.indexer.checkThemes(entries.map(({ id, task }) => ({ id, task })));
+			const byId = new Map(entries.map((entry) => [entry.id, entry]));
+			for (const match of found) {
+				const entry = byId.get(match.id);
+				if (!entry) continue;
+				totalBytes += match.sizeBytes;
+				downloaded.push({
+					mediaId: entry.row.id,
+					title: entry.row.title,
+					type: entry.row.type === "series" ? "series" : "movie",
+					year: entry.row.year ?? null,
+					libraryId: entry.row.libraryId,
+					tmdbId: entry.task.tmdbId,
+					location: match.location,
+					path: match.path,
+					sizeBytes: match.sizeBytes,
+					updatedAt: match.updatedAt,
+				});
+			}
+		}
+		downloaded.sort((a, b) => a.title.localeCompare(b.title));
+		return { enabled, totalEligible, totalBytes, items: downloaded };
+	}
 }

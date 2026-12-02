@@ -40,4 +40,11 @@ export class ThemesController {
 		this.live.invalidate("indexer", "overview");
 		return result;
 	}
+
+	/** Lists all downloaded theme songs stored on disk. */
+	@Get("/downloaded")
+	async downloaded(@HeaderParams("authorization") authorization?: string) {
+		await this.authService.requireAdmin(authorization);
+		return this.themes.listDownloaded();
+	}
 }

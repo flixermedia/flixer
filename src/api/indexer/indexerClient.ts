@@ -133,6 +133,15 @@ export class IndexerClient {
 		}
 	}
 
+	/** Checks a batch of media items for downloaded theme songs on disk. */
+	async checkThemes(items: Array<{ id: string; task: IndexerThemeTask }>): Promise<Array<{ id: string; location: "alongside" | "cache"; path: string; sizeBytes: number; updatedAt: string }>> {
+		if (items.length === 0) return [];
+		const payload = await this.request<{ found?: Array<{ id: string; location: "alongside" | "cache"; path: string; sizeBytes: number; updatedAt: string }> }>("POST", "/internal/themes/check", {
+			body: { items },
+		});
+		return payload?.found ?? [];
+	}
+
 	/** An item's downloaded theme song, or null when the indexer has none. */
 	async fetchTheme(task: IndexerThemeTask): Promise<Buffer | null> {
 		const body = Buffer.from(JSON.stringify(task));
