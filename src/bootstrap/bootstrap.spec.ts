@@ -75,9 +75,13 @@ describe("bootstrap", () => {
 		expect(store.setupState()).toBe("completed");
 	});
 
-	it("adopts an installation that already has users", () => {
+	it("adopts an installation that already has users only when setup has not started", () => {
 		adoptExistingUsers(false, config);
 		expect(store.setupState()).toBe("not_started");
+		store.setSetupState("in_progress");
+		adoptExistingUsers(true, config);
+		expect(store.setupState()).toBe("in_progress");
+		store.setSetupState("not_started");
 		adoptExistingUsers(true, config);
 		expect(store.setupState()).toBe("completed");
 	});

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +12,7 @@ import { handleSetupRequest, type SetupRequestContext } from "./setupApi.js";
 import type { Probes } from "./setupSteps.js";
 import { resolveUrls } from "./urlRules.js";
 
-const ENV = ["DATABASE_URL", "JWT_SECRET", "APP_SECRET", "REDIS_URL", "FLIXER_PUBLIC_URL", "APP_URL", "PASSKEY_RP_ID", "PASSKEY_ORIGINS", "INDEXER_URL", "INDEXER_INTERNAL_URL", "STREAMER_INTERNAL_URL", "STREAMER_PUBLIC_URL"];
+const ENV = ["DATA_PATH", "DATABASE_URL", "JWT_SECRET", "APP_SECRET", "REDIS_URL", "FLIXER_PUBLIC_URL", "APP_URL", "PASSKEY_RP_ID", "PASSKEY_ORIGINS", "INDEXER_URL", "INDEXER_INTERNAL_URL", "STREAMER_INTERNAL_URL", "STREAMER_PUBLIC_URL"];
 
 describe("url rules", () => {
 	it("derives the app url, rp id and origin from the public url", () => {
@@ -165,12 +165,18 @@ describe("setup api", () => {
 		expect(store.has("redisUrl")).toBe(false);
 	});
 
-	it("requires an explicit Redis connection before advanced database setup", async () => {
+	it("auto-populates suggested Redis when connecting the database without an explicit Redis URL", async () => {
 		await call("POST", "/flow", { flow: "advanced" });
 		const result = await call("POST", "/steps/database", { databaseUrl: "postgres://db:5432/flixer" });
-		expect(result?.status).toBe(409);
-		expect(result?.body).toHaveProperty("error", "Configure Redis before connecting the database.");
-		expect(store.has("databaseUrl")).toBe(false);
+		expect(result?.status).toBe(200);
+		expect(store.get("redisUrl")).toBe(suggestedRedisUrl());
+		expect(store.get("databaseUrl")).toBe("postgres://db:5432/flixer");
+	});
+
+	it("saves optional passkeyRpName in the urls step", async () => {
+		const result = await call("POST", "/steps/urls", { publicUrl: "https://x.example.com", passkeyRpName: "My Flixer" });
+		expect(result?.status).toBe(200);
+		expect(store.get("passkeyRpName")).toBe("My Flixer");
 	});
 
 	it("does not replace Redis configured through the environment in quick setup", async () => {
@@ -245,6 +251,8 @@ describe("setup api", () => {
 		expect(store.setupState()).toBe("in_progress");
 		updateRuntime({ mode: "ready", database: "ok" });
 		admins = true;
+		expect((await call("POST", "/steps/redis", { redisUrl: "redis://r:6379" }))?.status).toBe(403);
+		caller = true;
 		expect((await call("POST", "/steps/redis", { redisUrl: "redis://r:6379" }))?.status).toBe(200);
 	});
 
@@ -328,17 +336,45 @@ describe("setup api", () => {
 		expect(store.get("streamerInternalUrl")).toBe(streamerDefault);
 	});
 
-	it("resets only on explicit confirmation and by an administrator", async () => {
+	it("resets only on explicit confirmation and by an administrator, optionally clearing cache", async () => {
+		process.env.DATA_PATH = directory;
 		updateRuntime({ mode: "ready", database: "ok" });
 		admins = true;
 		store.setSetupState("completed");
 		store.setMany({ redisUrl: "redis://r" });
+		const cacheDir = join(directory, "cache");
+		mkdirSync(join(cacheDir, "images"), { recursive: true });
+		writeFileSync(join(cacheDir, "images", "poster.jpg"), "cached");
+
 		expect((await call("POST", "/reset", { confirm: "RESET" }))?.status).toBe(403);
 		caller = true;
 		expect((await call("POST", "/reset", {}))?.status).toBe(400);
-		expect((await call("POST", "/reset", { confirm: "RESET" }))?.status).toBe(200);
+
+		const keepRes = await call("POST", "/reset", { confirm: "RESET", keepCache: true });
+		expect(keepRes?.status).toBe(200);
+		expect(keepRes?.body).toEqual({ state: "not_started", cacheCleared: false, databaseWiped: false });
+		expect(existsSync(join(cacheDir, "images", "poster.jpg"))).toBe(true);
 		expect(store.setupState()).toBe("not_started");
 		expect(store.get("redisUrl")).toBe("redis://r");
+
+		store.setSetupState("completed");
+		let wiped = false;
+		const clearRes = await handleSetupRequest(
+			"POST",
+			"/api/setup/reset",
+			{ confirm: "RESET", keepCache: false, wipeDatabase: true },
+			{
+				...context(),
+				wipeDatabase: async () => {
+					wiped = true;
+				},
+			},
+		);
+		expect(clearRes?.status).toBe(200);
+		expect(clearRes?.body).toEqual({ state: "not_started", cacheCleared: true, databaseWiped: true });
+		expect(wiped).toBe(true);
+		expect(existsSync(join(cacheDir, "images", "poster.jpg"))).toBe(false);
+		expect(existsSync(cacheDir)).toBe(true);
 	});
 
 	it("rejects an unknown step and persists the chosen flow", async () => {

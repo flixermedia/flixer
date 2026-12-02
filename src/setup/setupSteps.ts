@@ -114,12 +114,9 @@ const databaseStep: SetupStep = {
 		const defaults: Partial<Record<ConfigName, string>> = {};
 		if (context.store.setupState() !== "completed") {
 			let redisUrl = context.config.get("redisUrl");
-			if (!redisUrl && context.store.wizardProgress().flow === "quick") {
+			if (!redisUrl) {
 				redisUrl = suggestedRedisUrl();
 				defaults.redisUrl = redisUrl;
-			}
-			if (!redisUrl) {
-				throw new SetupError(409, "Configure Redis before connecting the database.");
 			}
 			const redis = await context.probes.redis(redisUrl);
 			if (!redis.ok) {
@@ -161,7 +158,11 @@ const urlsStep: SetupStep = {
 	parse(input) {
 		const source = record(input);
 		const resolved = resolveUrls({ publicUrl: text(source, "publicUrl"), appUrl: text(source, "appUrl"), passkeyRpId: text(source, "passkeyRpId"), passkeyOrigins: text(source, "passkeyOrigins") });
-		return "errors" in resolved ? resolved : { values: resolved.values };
+		if ("errors" in resolved) {
+			return resolved;
+		}
+		const passkeyRpName = text(source, "passkeyRpName");
+		return { values: passkeyRpName ? { ...resolved.values, passkeyRpName } : resolved.values };
 	},
 	async apply(values, context) {
 		save(values, context);

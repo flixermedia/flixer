@@ -175,12 +175,14 @@ fi
 
 cat > "$HOME/bin/flixer-stack" <<'EOS'
 #!/usr/bin/env bash
-# Usage: flixer-stack [start|stop|restart|status|logs [service]]
+# Usage: flixer-stack [start|stop|restart|status|logs|doctor] [options] [all|service...]
 set -uo pipefail
 ROOT="$HOME/projects"
 RUN="$HOME/.flixer-run"
-mkdir -p "$RUN"
-SERVICES="logger api streamer indexer ai updater web docs"
+RUN_LOGS="$RUN/logs"
+RUN_PIDS="$RUN/pids"
+mkdir -p "$RUN" "$RUN_LOGS" "$RUN_PIDS"
+SERVICES="logger api streamer indexer ai updater web"
 
 command_for() {
   case "$1" in
@@ -191,7 +193,6 @@ command_for() {
     ai) echo "$ROOT/flixer-ai|$ROOT/flixer-ai/.venv/bin/uvicorn flixer_ai.main:app --host 127.0.0.1 --port 8094" ;;
     updater) echo "$ROOT/flixer-updater|go run ./cmd/flixer-updater" ;;
     web) echo "$ROOT/flixer-web|npm run dev -- --port 5175" ;;
-    docs) echo "$ROOT/flixer-docs|npm start -- --host 0.0.0.0 --port 3000 --no-open" ;;
   esac
 }
 
@@ -203,20 +204,69 @@ match_for() {
     indexer) echo 'go run|go-build|flixer-indexer' ;;
     ai) echo 'uvicorn flixer_ai.main:app|python.*flixer_ai.main' ;;
     updater) echo 'go run|go-build|flixer-updater' ;;
-    web) echo 'npm run dev|vite' ;;
-    docs) echo 'npm start|docusaurus' ;;
+    web) echo 'npm run dev.*5175|vite.*5175' ;;
   esac
 }
 
-# Services are found by working directory and command line rather than by a recorded pid, so a stale or missing
-# pid file (or a copy started by hand or by an older run) can never hide a running service from stop/status.
+port_for() {
+  case "$1" in
+    logger) echo 8098 ;;
+    api) echo 8083 ;;
+    streamer) echo 8091 ;;
+    indexer) echo 8092 ;;
+    ai) echo 8094 ;;
+    updater) echo 8093 ;;
+    web) echo 5175 ;;
+  esac
+}
+
+health_url_for() {
+  case "$1" in
+    logger) echo "http://127.0.0.1:8098/api/health/ready" ;;
+    api) echo "http://127.0.0.1:8083/api/setup/status" ;;
+    updater) echo "http://127.0.0.1:8093/health" ;;
+    ai) echo "http://127.0.0.1:8094/health" ;;
+    web) echo "http://127.0.0.1:5175/" ;;
+    *) echo "" ;;
+  esac
+}
+
+port_listening() {
+  local port="$1"
+  (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null
+}
+
+is_ready() {
+  local svc="$1" url port
+  url="$(health_url_for "$svc")"
+  port="$(port_for "$svc")"
+  if [ -n "$url" ]; then
+    curl -fsS --max-time 2 "$url" >/dev/null 2>&1 && return 0
+  fi
+  if [ -n "$port" ]; then
+    port_listening "$port" && return 0
+  fi
+  return 1
+}
+
+# Services are found by working directory and command line (plus tracked PID file), so stale/missing pidfiles never hide a process.
 find_pids() {
-  local dir pat p pid args
+  local dir pat p pid args pidfile tracked=""
   IFS='|' read -r dir _ <<< "$(command_for "$1")"
   pat="$(match_for "$1")"
+  pidfile="$RUN_PIDS/$1.pid"
+  if [ -f "$pidfile" ]; then
+    tracked="$(cat "$pidfile" 2>/dev/null || true)"
+    if [[ "$tracked" =~ ^[0-9]+$ ]] && kill -0 "$tracked" 2>/dev/null; then
+      echo "$tracked"
+    else
+      tracked=""
+    fi
+  fi
   for p in /proc/[0-9]*; do
     pid="${p#/proc/}"
     [ "$pid" = "$$" ] && continue
+    [ "$pid" = "$tracked" ] && continue
     [ "$(readlink "$p/cwd" 2>/dev/null)" = "$dir" ] || continue
     args="$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)"
     [[ "$args" =~ $pat ]] && echo "$pid"
@@ -261,20 +311,32 @@ signal_tree() {
   fi
 }
 
+start_forwarder() {
+  local svc="$1" log_file="$2" fwd_pidfile="$RUN_PIDS/$1.fwd.pid"
+  [ -w /proc/1/fd/1 ] || return 0
+  if [ -f "$fwd_pidfile" ]; then
+    local old_fwd; old_fwd="$(cat "$fwd_pidfile" 2>/dev/null || true)"
+    [ -n "$old_fwd" ] && kill "$old_fwd" 2>/dev/null || true
+  fi
+  nohup setsid bash -c "exec tail -n 0 -F \"$log_file\" 2>/dev/null | sed -u \"s/^/[$svc] /\" >> /proc/1/fd/1" </dev/null >/dev/null 2>&1 &
+  echo "$!" > "$fwd_pidfile"
+}
+
 start_one() {
   if is_running "$1"; then echo "$1 already running"; return; fi
   IFS='|' read -r dir cmd <<< "$(command_for "$1")"
-  if [ ! -w /proc/1/fd/1 ]; then
-    echo "$1: workspace supervisor output is unavailable; cannot safely capture diagnostics" >&2
-    return 1
-  fi
+  local log_file="$RUN_LOGS/$1.log" pidfile="$RUN_PIDS/$1.pid"
+  : > "$log_file"
+
   if [ "$1" = logger ]; then
     build_logger || return 1
     mkdir -p -m 700 "$RUN/logger" || return 1
-    (cd "$dir" && FLIXER_URL=http://127.0.0.1:8083 setsid "$RUN/flixer-logger" --data-dir "$ROOT/flixer-data" --bootstrap-owner-file "$RUN/logger/owner-token" --listen 127.0.0.1:8098 2>&1 | sed -u 's/^/[logger] /' >> /proc/1/fd/1 &)
-    echo "started logger (diagnostics go to the workspace supervisor)"
+    (cd "$dir" && FLIXER_URL=http://127.0.0.1:8083 nohup setsid "$RUN/flixer-logger" --data-dir "$ROOT/flixer-data" --bootstrap-owner-file "$RUN/logger/owner-token" --listen 127.0.0.1:8098 </dev/null >>"$log_file" 2>&1 & echo "$!" > "$pidfile")
+    start_forwarder "$1" "$log_file"
+    echo "started logger (log: $log_file)"
     return
   fi
+
   # The API publishes its app secret here and the streamer and indexer read it, so the three always agree.
   export APP_SECRET_FILE="${APP_SECRET_FILE:-$RUN/app-secret}"
   if [ "$1" = api ]; then
@@ -282,25 +344,31 @@ start_one() {
   fi
   # The workspace has passwordless sudo and SYS_ADMIN, which is how flixer mounts SMB shares without running as root.
   export SMB_MOUNT_SUDO="${SMB_MOUNT_SUDO:-true}"
-  # Own session/process group so stop can take down npm/go and their children together.
+
   if [ "$1" = ai ]; then
-    # The AI service loads its shared token at startup; wait for the API to publish the current secret.
-    (cd "$dir" && setsid bash -c "set -a; [ -f .env ] && . ./.env; set +a; export FLIXER_DEVELOPMENT_BUILD=true; while [ ! -s \"\$APP_SECRET_FILE\" ]; do sleep 1; done; exec $cmd" 2>&1 | sed -u "s/^/[$1] /" >> /proc/1/fd/1 &)
+    (cd "$dir" && nohup setsid bash -c "set -a; [ -f .env ] && . ./.env; set +a; export FLIXER_DEVELOPMENT_BUILD=true; while [ ! -s \"\$APP_SECRET_FILE\" ]; do sleep 1; done; exec $cmd" </dev/null >>"$log_file" 2>&1 & echo "$!" > "$pidfile")
   elif [ "$1" = updater ]; then
-    (cd "$dir" && UPDATER_MODE=development SENTRY_ENVIRONMENT=development LISTEN_HOST=127.0.0.1 PORT=8093 DATA_PATH="$ROOT/flixer-data" STATE_DIR="$ROOT/flixer-data/updater-state" FLIXER_URL=http://127.0.0.1:8083 STREAM_TOKEN_SECRET_FILE="$APP_SECRET_FILE" setsid bash -c 'while [ ! -s "$STREAM_TOKEN_SECRET_FILE" ]; do sleep 1; done; exec go run ./cmd/flixer-updater' 2>&1 | sed -u 's/^/[updater] /' >> /proc/1/fd/1 &)
+    (cd "$dir" && UPDATER_MODE=development SENTRY_ENVIRONMENT=development LISTEN_HOST=127.0.0.1 PORT=8093 DATA_PATH="$ROOT/flixer-data" STATE_DIR="$ROOT/flixer-data/updater-state" FLIXER_URL=http://127.0.0.1:8083 STREAM_TOKEN_SECRET_FILE="$APP_SECRET_FILE" nohup setsid bash -c 'while [ ! -s "$STREAM_TOKEN_SECRET_FILE" ]; do sleep 1; done; exec go run ./cmd/flixer-updater' </dev/null >>"$log_file" 2>&1 & echo "$!" > "$pidfile")
   elif [ "$1" = streamer ] || [ "$1" = indexer ]; then
-    (cd "$dir" && setsid bash -c 'set -a; [ -f .env ] && . ./.env; set +a; version=$(tr -d "[:space:]" < VERSION) || exit 1; [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid VERSION" >&2; exit 1; }; export APP_VERSION="$version-dev"; exec go run ./cmd/flixer-'"$1" 2>&1 | sed -u "s/^/[$1] /" >> /proc/1/fd/1 &)
+    (cd "$dir" && nohup setsid bash -c 'set -a; [ -f .env ] && . ./.env; set +a; version=$(tr -d "[:space:]" < VERSION) || exit 1; [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid VERSION" >&2; exit 1; }; export APP_VERSION="$version-dev"; exec go run ./cmd/flixer-'"$1" </dev/null >>"$log_file" 2>&1 & echo "$!" > "$pidfile")
   elif [ "$1" = api ]; then
-    (cd "$dir" && setsid bash -c "set -a; [ -f .env ] && . ./.env; set +a; export FLIXER_DEVELOPMENT_BUILD=true; exec $cmd" 2>&1 | sed -u "s/^/[$1] /" >> /proc/1/fd/1 &)
+    (cd "$dir" && nohup setsid bash -c "set -a; [ -f .env ] && . ./.env; set +a; export FLIXER_DEVELOPMENT_BUILD=true; exec $cmd" </dev/null >>"$log_file" 2>&1 & echo "$!" > "$pidfile")
   else
-    (cd "$dir" && setsid bash -c "set -a; [ -f .env ] && . ./.env; set +a; exec $cmd" 2>&1 | sed -u "s/^/[$1] /" >> /proc/1/fd/1 &)
+    (cd "$dir" && nohup setsid bash -c "set -a; [ -f .env ] && . ./.env; set +a; exec $cmd" </dev/null >>"$log_file" 2>&1 & echo "$!" > "$pidfile")
   fi
-  echo "started $1"
+  start_forwarder "$1" "$log_file"
+  echo "started $1 (log: $log_file)"
 }
 
 stop_one() {
-  local pids pid
+  local pids pid fwd_pidfile="$RUN_PIDS/$1.fwd.pid"
+  if [ -f "$fwd_pidfile" ]; then
+    local old_fwd; old_fwd="$(cat "$fwd_pidfile" 2>/dev/null || true)"
+    [ -n "$old_fwd" ] && kill "$old_fwd" 2>/dev/null || true
+    rm -f "$fwd_pidfile"
+  fi
   pids="$(find_pids "$1")"
+  rm -f "$RUN_PIDS/$1.pid"
   [ -n "$pids" ] || return 0
   for pid in $pids; do signal_tree TERM "$pid"; done
   for _ in $(seq 1 20); do
@@ -309,6 +377,31 @@ stop_one() {
   done
   for pid in $(find_pids "$1"); do signal_tree KILL "$pid"; done
   echo "stopped $1"
+}
+
+wait_ready() {
+  local timeout="${1:-45}" svc deadline
+  shift
+  deadline=$((SECONDS + timeout))
+  for svc in "$@"; do
+    while [ "$SECONDS" -lt "$deadline" ]; do
+      if is_ready "$svc"; then
+        echo "$svc is ready (port $(port_for "$svc"))"
+        break
+      fi
+      if ! is_running "$svc"; then
+        echo "$svc exited before becoming ready. Last log lines:" >&2
+        tail -n 25 "$RUN_LOGS/$svc.log" 2>/dev/null >&2 || true
+        return 1
+      fi
+      sleep 1
+    done
+    if ! is_ready "$svc"; then
+      echo "$svc did not become ready within ${timeout}s. Last log lines:" >&2
+      tail -n 25 "$RUN_LOGS/$svc.log" 2>/dev/null >&2 || true
+      return 1
+    fi
+  done
 }
 
 # Runs a function for every given service at once and waits, so stopping or starting everything takes as long as the slowest one.
@@ -449,19 +542,65 @@ end
 '
 }
 
-# Reads supervisor-managed output; service prefixes allow a single service to be selected.
-tail_logs() {
-  local s pattern context lines="${LOG_LINES:-20}"
-  local container="${WORKSPACE_CONTAINER_NAME:-}"
-  local -a docker_command=(docker)
-  if [ -z "$container" ]; then
-    echo "workspace container name is unavailable; cannot read supervisor output" >&2
+tail_local_logs() {
+  local lines="$1" follow="$2"; shift 2
+  local s files=()
+  for s in "$@"; do
+    [ -f "$RUN_LOGS/$s.log" ] && files+=("$RUN_LOGS/$s.log")
+  done
+  if [ "${#files[@]}" -eq 0 ]; then
+    echo "no local log files found in $RUN_LOGS" >&2
     return 1
   fi
+  if [ "$follow" = 1 ]; then
+    tail -n "$lines" -F "${files[@]}" | awk '
+      /^==> .* <==$/ { sub(/^==> .*\//, ""); sub(/\.log <==$/, ""); svc=$0; next }
+      { if (svc != "") print "[" svc "] " $0; else print $0 }
+    ' | format_logs
+  else
+    for s in "$@"; do
+      [ -f "$RUN_LOGS/$s.log" ] || continue
+      tail -n "$lines" "$RUN_LOGS/$s.log" | sed "s/^/[$s] /"
+    done | format_logs
+  fi
+}
+
+# Reads supervisor-managed output or local service logs; service prefixes allow a single service to be selected.
+tail_logs() {
+  local s pattern context lines="${LOG_LINES:-20}" use_local=0 follow=1
+  local -a svcs=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --local) use_local=1; shift ;;
+      --no-follow) follow=0; shift ;;
+      -n|--lines) lines="${2:-20}"; shift 2 ;;
+      *) svcs+=("$1"); shift ;;
+    esac
+  done
   if ! [[ "$lines" =~ ^[0-9]+$ ]]; then
     echo "LOG_LINES must be a non-negative integer" >&2
     return 2
   fi
+  set -- "${svcs[@]+"${svcs[@]}"}"
+  for s in "$@"; do
+    [ "$s" = all ] && continue
+    case " $SERVICES " in
+      *" $s "*) ;;
+      *) echo "unknown service: $s" >&2; return 2 ;;
+    esac
+  done
+
+  local container="${WORKSPACE_CONTAINER_NAME:-}"
+  if [ "$use_local" = 1 ] || [ -z "$container" ]; then
+    if [ "$#" -eq 0 ] || [ "$1" = all ]; then
+      tail_local_logs "$lines" "$follow" $SERVICES
+    else
+      tail_local_logs "$lines" "$follow" "$@"
+    fi
+    return
+  fi
+
+  local -a docker_command=(docker)
   if [ -z "${DOCKER_HOST:-}" ] && [ -z "${DOCKER_CONTEXT:-}" ] && [ -S /var/run/docker.sock ] && [ ! -w /var/run/docker.sock ]; then
     context="$(docker context show)" || return 1
     if [ "$context" = default ]; then
@@ -472,35 +611,112 @@ tail_logs() {
       docker_command=(sudo -n docker --host unix:///var/run/docker.sock)
     fi
   fi
+  local -a follow_flag=()
+  [ "$follow" = 1 ] && follow_flag=(--follow)
   if [ "$#" -eq 0 ] || [ "$1" = all ]; then
-    "${docker_command[@]}" logs --tail "$lines" --follow "$container" | format_logs
+    "${docker_command[@]}" logs --tail "$lines" "${follow_flag[@]+"${follow_flag[@]}"}" "$container" | format_logs
     return
   fi
-  for s in "$@"; do
-    case " $SERVICES " in
-      *" $s "*) ;;
-      *) echo "unknown service: $s" >&2; return 2 ;;
-    esac
-  done
   pattern="$(printf '%s\n' "$@" | paste -sd'|' -)"
-  "${docker_command[@]}" logs --tail "$lines" --follow "$container" | grep --line-buffered -E "^\[($pattern)\] " | format_logs
+  "${docker_command[@]}" logs --tail "$lines" "${follow_flag[@]+"${follow_flag[@]}"}" "$container" | grep --line-buffered -E "^\[($pattern)\] " | format_logs
 }
 
-targets() { if [ "$#" -eq 0 ] || [ "$1" = all ]; then echo $SERVICES; else echo "$@"; fi; }
+run_doctor() {
+  local ok=0
+  echo "=== Flixer Stack Doctor ==="
+  for dep in "postgres:5432" "redis:6379" "meilisearch:7700"; do
+    local host="${dep%%:*}" port="${dep##*:}"
+    if (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; then
+      echo "[ok] $host:$port reachable"
+    elif (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+      echo "[ok] 127.0.0.1:$port reachable"
+    else
+      echo "[fail] $host:$port unreachable"
+      ok=1
+    fi
+  done
+  if [ -d "$ROOT/flixer-data" ] && [ -w "$ROOT/flixer-data" ]; then
+    echo "[ok] data dir writable ($ROOT/flixer-data)"
+  else
+    echo "[fail] data dir missing or not writable ($ROOT/flixer-data)"
+    ok=1
+  fi
+  if [ -s "${APP_SECRET_FILE:-$RUN/app-secret}" ]; then
+    echo "[ok] app-secret present"
+  else
+    echo "[warn] app-secret not yet published ($RUN/app-secret)"
+  fi
+  if [ -f "$ROOT/flixer/.env" ]; then
+    echo "[ok] flixer/.env present"
+  else
+    echo "[warn] flixer/.env missing"
+  fi
+  for s in $SERVICES; do
+    local port; port="$(port_for "$s")"
+    if is_ready "$s"; then
+      echo "[ok] $s ready on :$port"
+    elif is_running "$s"; then
+      echo "[warn] $s running (starting/not listening on :$port)"
+    else
+      echo "[info] $s stopped (:$port)"
+    fi
+  done
+  return "$ok"
+}
+
+targets() {
+  local -a list=()
+  for arg in "$@"; do
+    case "$arg" in
+      --wait|--timeout=*) ;;
+      all) echo $SERVICES; return ;;
+      *) list+=("$arg") ;;
+    esac
+  done
+  if [ "${#list[@]}" -eq 0 ]; then echo $SERVICES; else echo "${list[*]}"; fi
+}
+
+parse_wait_args() {
+  WAIT_FOR_READY=0
+  WAIT_TIMEOUT=45
+  for arg in "$@"; do
+    case "$arg" in
+      --wait) WAIT_FOR_READY=1 ;;
+      --timeout=*) WAIT_TIMEOUT="${arg#--timeout=}" ;;
+    esac
+  done
+}
 
 case "${1:-status}" in
-  start) reset_secret $(targets "${@:2}"); each_parallel start_one $(targets "${@:2}") ;;
+  start)
+    parse_wait_args "${@:2}"
+    svcs="$(targets "${@:2}")"
+    reset_secret $svcs
+    each_parallel start_one $svcs
+    [ "$WAIT_FOR_READY" = 1 ] && wait_ready "$WAIT_TIMEOUT" $svcs
+    ;;
   stop) each_parallel stop_one $(targets "${@:2}") ;;
-  restart) each_parallel stop_one $(targets "${@:2}"); reset_secret $(targets "${@:2}"); each_parallel start_one $(targets "${@:2}") ;;
+  restart)
+    parse_wait_args "${@:2}"
+    svcs="$(targets "${@:2}")"
+    each_parallel stop_one $svcs
+    reset_secret $svcs
+    each_parallel start_one $svcs
+    [ "$WAIT_FOR_READY" = 1 ] && wait_ready "$WAIT_TIMEOUT" $svcs
+    ;;
   status) {
     for s in $SERVICES; do
+      port="$(port_for "$s")"
       if is_running "$s"; then
-        if [ "$s" = logger ]; then
-          if curl -fsS --max-time 2 http://127.0.0.1:8098/api/health/ready >/dev/null; then printf '%s\t%s\t%s\n' "$s" "ready" "127.0.0.1:8098"; else printf '%s\t%s\t%s\n' "$s" "not ready" "127.0.0.1:8098"; fi
-        elif [ "$s" = updater ]; then
-          if curl -fsS --max-time 2 http://127.0.0.1:8093/health >/dev/null; then printf '%s\t%s\t%s\n' "$s" "ready" "development mode"; else printf '%s\t%s\t%s\n' "$s" "not ready" "127.0.0.1:8093"; fi
-        else printf '%s\t%s\t%s\n' "$s" "running" "-"; fi
-      else printf '%s\t%s\t%s\n' "$s" "stopped" "-"; fi
+        pid="$(find_pids "$s" | head -n 1)"
+        if is_ready "$s"; then
+          printf '%s\t%s\t%s\n' "$s" "ready" "127.0.0.1:$port (pid $pid)"
+        else
+          printf '%s\t%s\t%s\n' "$s" "not ready" "127.0.0.1:$port (pid $pid)"
+        fi
+      else
+        printf '%s\t%s\t%s\n' "$s" "stopped" ":$port"
+      fi
     done
   } | ruby -rtty-table -rpastel -e '
 pastel = Pastel.new(enabled: $stdout.tty?)
@@ -509,7 +725,7 @@ rows = $stdin.each_line.map do |line|
   badge = case state
           when "ready" then pastel.green.bold("● ready")
           when "running" then pastel.cyan.bold("● running")
-          when "not ready" then pastel.yellow.bold("◐ not ready")
+          when "not ready" then pastel.yellow.bold("◐ starting")
           else pastel.dim("○ stopped")
           end
   [pastel.bold(svc), badge, details]
@@ -517,8 +733,9 @@ end
 table = TTY::Table.new(header: [pastel.bold("Service"), pastel.bold("State"), pastel.bold("Details")], rows: rows)
 puts table.render($stdout.tty? ? :unicode : :ascii, padding: [0, 1])
 ' ;;
-  logs) tail_logs $(targets "${@:2}") ;;
-  *) echo "usage: flixer-stack [start|stop|restart|status|logs] [all|service]"; exit 1 ;;
+  logs) tail_logs "${@:2}" ;;
+  doctor) run_doctor ;;
+  *) echo "usage: flixer-stack [start|stop|restart|status|logs|doctor] [--wait] [--local] [all|service...]"; exit 1 ;;
 esac
 EOS
 chmod +x "$HOME/bin/flixer-stack"

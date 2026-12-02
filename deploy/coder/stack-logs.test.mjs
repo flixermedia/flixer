@@ -92,3 +92,36 @@ test("propagates Docker failures for filtered logs", async (t) => {
 	const result = run(["logger"], { MOCK_DOCKER_EXIT: "42" });
 	assert.equal(result.status, 42);
 });
+
+test("reads local service logs with --local --no-follow without Docker", async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "flixer-stack-local-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const stack = join(root, "stack");
+	writeFileSync(stack, match[1], { mode: 0o755 });
+	const logDir = join(root, ".flixer-run", "logs");
+	spawnSync("mkdir", ["-p", logDir]);
+	writeFileSync(join(logDir, "api.log"), "hello from local api\n");
+
+	const result = spawnSync("bash", [stack, "logs", "--local", "--no-follow", "api"], {
+		encoding: "utf8",
+		env: { ...process.env, HOME: root, WORKSPACE_CONTAINER_NAME: "" },
+	});
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /\[api\] hello from local api/);
+});
+
+test("excludes docs from SERVICES and renders status table", async (t) => {
+	const root = mkdtempSync(join(tmpdir(), "flixer-stack-status-"));
+	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const stack = join(root, "stack");
+	writeFileSync(stack, match[1], { mode: 0o755 });
+
+	const result = spawnSync("bash", [stack, "status"], {
+		encoding: "utf8",
+		env: { ...process.env, HOME: root },
+	});
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /api/);
+	assert.match(result.stdout, /web/);
+	assert.doesNotMatch(result.stdout, /\bdocs\b/);
+});

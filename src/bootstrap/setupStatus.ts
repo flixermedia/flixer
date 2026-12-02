@@ -66,7 +66,7 @@ export function adoptEnvironmentInstall(config: AppConfig = appConfig()): void {
 export function adoptExistingUsers(hasUsers: boolean, config: AppConfig = appConfig()): void {
 
 	const store = config.persistent;
-	if (hasUsers && store && store.setupState() !== "completed" && !store.wizardProgress().adoptedAccounts) {
+	if (hasUsers && store && store.setupState() === "not_started" && !store.wizardProgress().adoptedAccounts) {
 		store.setSetupState("completed");
 	}
 

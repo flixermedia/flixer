@@ -1,10 +1,13 @@
+import { mkdir, rm } from "node:fs/promises";
 import { appConfig } from "../config/store/appConfig.js";
+import { dataPath } from "../config/dataPath.js";
 import { CONFIG_KEYS, suggestedDatabaseUrl, suggestedRedisUrl, type ConfigName } from "../config/store/configSchema.js";
 import { ConfigValidationError } from "../config/store/configStore.js";
 import { runtimeState, setupStatus } from "../bootstrap/setupStatus.js";
 import { $log } from "@tsed/logger";
 import { checkRecoveryCode, logRecoveryKey, needsRecovery } from "./recovery.js";
 import { defaultProbes, findStep, SETUP_STEPS, SetupError, type Probes, type StepContext } from "./setupSteps.js";
+import { verifyProviderKey } from "./verifyProviderKey.js";
 
 interface SetupResponse {
 	status: number;
@@ -20,6 +23,8 @@ export interface SetupRequestContext {
 	recoveryCode?: string;
 	/** Whether the caller proved they are the signed-in administrator by sending their own password. */
 	passwordConfirmed?(): Promise<boolean>;
+	/** Wipes all application data from PostgreSQL and restores a clean schema when resetting to first install. */
+	wipeDatabase?(): Promise<void>;
 	probes?: Probes;
 }
 
@@ -55,7 +60,7 @@ async function authorize(context: SetupRequestContext, route: string): Promise<v
 	const store = appConfig().persistent;
 	const state = store?.setupState() ?? "not_started";
 	if (state === "not_started" || state === "in_progress") {
-		if (!(await context.adminExists()) || store?.wizardProgress().adoptedAccounts) {
+		if (!(await context.adminExists())) {
 			return;
 		}
 	}
@@ -171,7 +176,7 @@ export async function handleSetupRequest(method: string, path: string, body: unk
 
 	const route = /^\/api\/setup(\/.*)?$/.exec(path)?.[1] ?? "";
 	const stepRoute = /^\/steps\/([a-z]+)(\/test)?$/.exec(route);
-	const handled = (method === "GET" && route === "/progress") || (method === "POST" && (stepRoute !== null || route === "/flow" || route === "/complete" || route === "/reset"));
+	const handled = (method === "GET" && route === "/progress") || (method === "POST" && (stepRoute !== null || route === "/flow" || route === "/complete" || route === "/reset" || route === "/providers/verify"));
 	if (method === "POST" && route === "/recovery/request") {
 		logRecoveryKey((message) => $log.warn(message));
 		return ok({ requested: true });
@@ -198,23 +203,18 @@ export async function handleSetupRequest(method: string, path: string, body: unk
 			return ok({ flow });
 		}
 		if (route === "/complete") {
-			if (store.wizardProgress().flow === "quick") {
-				const config = appConfig();
-				const defaults: Partial<Record<ConfigName, string>> = {};
-				for (const name of ["redisUrl", "indexerUrl", "streamerInternalUrl", "meilisearchUrl", "aiUrl"] as const) {
-					if (config.source(name) === "unset" || config.source(name) === "default") {
-						const value = name === "redisUrl" ? suggestedRedisUrl() : config.get(name);
-						if (value) {
-							defaults[name] = value;
-						}
+			const config = appConfig();
+			const defaults: Partial<Record<ConfigName, string>> = {};
+			for (const name of ["redisUrl", "indexerUrl", "streamerInternalUrl", "meilisearchUrl", "aiUrl"] as const) {
+				if (config.source(name) === "unset" || config.source(name) === "default") {
+					const value = name === "redisUrl" ? suggestedRedisUrl() : config.get(name);
+					if (value) {
+						defaults[name] = value;
 					}
 				}
-				if (Object.keys(defaults).length > 0) {
-					store.setMany(defaults);
-				}
 			}
-			if (!appConfig().get("redisUrl")) {
-				store.setMany({ redisUrl: suggestedRedisUrl() });
+			if (Object.keys(defaults).length > 0) {
+				store.setMany(defaults);
 			}
 			const blockers = await completionBlockers(context);
 			if (blockers.length > 0) {
@@ -224,11 +224,36 @@ export async function handleSetupRequest(method: string, path: string, body: unk
 			return ok({ state: "completed" });
 		}
 		if (route === "/reset") {
-			if ((body as { confirm?: unknown } | null)?.confirm !== "RESET") {
+			const payload = (body as { confirm?: unknown; keepCache?: unknown; wipeDatabase?: unknown } | null) ?? {};
+			if (payload.confirm !== "RESET") {
 				throw new SetupError(400, 'Send { "confirm": "RESET" } to reopen setup.');
 			}
+			const keepCache = payload.keepCache !== false;
+			const wipeDatabase = payload.wipeDatabase === true;
+			if (wipeDatabase) {
+				await context.wipeDatabase?.();
+			}
 			store.reset();
-			return ok({ state: "not_started" });
+			if (!keepCache) {
+				const cacheDir = dataPath("cache");
+				await rm(cacheDir, { recursive: true, force: true });
+				await mkdir(cacheDir, { recursive: true });
+			}
+			return ok({ state: "not_started", cacheCleared: !keepCache, databaseWiped: wipeDatabase });
+		}
+		if (route === "/providers/verify") {
+			const payload = (body as { providerId?: unknown; apiKey?: unknown; username?: unknown; password?: unknown } | null) ?? {};
+			if (typeof payload.providerId !== "string" || !payload.providerId.trim()) {
+				throw new SetupError(400, "providerId is required.");
+			}
+			return ok(
+				await verifyProviderKey({
+					providerId: payload.providerId,
+					apiKey: typeof payload.apiKey === "string" ? payload.apiKey : undefined,
+					username: typeof payload.username === "string" ? payload.username : undefined,
+					password: typeof payload.password === "string" ? payload.password : undefined,
+				}),
+			);
 		}
 
 		const step = findStep(stepRoute![1]);
