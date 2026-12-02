@@ -5,7 +5,17 @@ export default defineConfig({
 	appType: "custom",
 	server: {
 		watch: {
-			ignored: ["**/data/**", "**/*.db", "**/*.db-shm", "**/*.db-wal"],
+			ignored: [
+				"**/data/**",
+				"**/*.db",
+				"**/*.db-shm",
+				"**/*.db-wal",
+				"**/deploy/**",
+				"**/scripts/**",
+				"**/packages/**",
+				"**/*.spec.ts",
+				"**/*.md",
+			],
 		},
 	},
 	test: {
