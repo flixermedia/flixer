@@ -1,0 +1,20 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>flixer-logger</Name>
+  <Repository>flixermedia/flixer-logger:latest</Repository>
+  <Registry>https://hub.docker.com/r/flixermedia/flixer-logger</Registry>
+  <Network>flixer</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/flixermedia/flixer/issues</Support>
+  <Project>https://github.com/flixermedia/flixer-logger</Project>
+  <Overview>Flixer centralized structured logging and event search service.</Overview>
+  <Category>MediaServer:Video MediaServer:Music MediaServer:Other</Category>
+  <Icon>https://raw.githubusercontent.com/flixermedia/flixer/main/resources/logo/flixer-logo.png</Icon>
+  <ExtraParams>--init --user 1000:1000</ExtraParams>
+  <PostArgs>--data-dir /data --listen 0.0.0.0:8098 --bootstrap-owner-file /run/flixer-secrets/logger/owner --tls-cert /data/logs/logger/tls.crt --tls-key /data/logs/logger/tls.key --checkpoint-dir /data/logs/logger/checkpoints</PostArgs>
+  <Config Name="Logger Data" Target="/data/logs/logger" Default="/mnt/user/appdata/flixer/logs/logger" Mode="rw" Description="Flixer Logger Pebble storage and TLS certificates." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/flixer/logs/logger</Config>
+  <Config Name="Shared Secrets" Target="/run/flixer-secrets" Default="/mnt/user/appdata/flixer/secrets" Mode="rw" Description="Shared secrets directory across Flixer containers." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/flixer/secrets</Config>
+  <Config Name="FLIXER_URL" Target="FLIXER_URL" Default="http://flixer-api:8081" Mode="" Description="Internal URL for flixer-api." Type="Variable" Display="advanced" Required="true" Mask="false">http://flixer-api:8081</Config>
+</Container>

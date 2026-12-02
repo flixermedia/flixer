@@ -1,0 +1,425 @@
+# Flixer on TrueNAS SCALE (24.10+ Electric Eel / Fangtooth)
+# Self-contained YAML for Apps -> Discover Apps -> Custom App -> Install via YAML (or CLI docker compose).
+# Replace /mnt/tank/apps/flixer and /mnt/tank/media with your ZFS pool dataset paths.
+services:
+    data-init:
+        image: alpine:3
+        entrypoint: ["/bin/sh", "-c"]
+        command:
+            - |
+                set -eu
+                DATA_ROOT=/data
+                APP_LOGS="$$DATA_ROOT/app-logs"
+                LOGGER_LOGS="$$DATA_ROOT/logs"
+                mkdir -p \
+                    "$$DATA_ROOT/advertisements" "$$DATA_ROOT/avatars" "$$DATA_ROOT/config" \
+                    "$$DATA_ROOT/database" "$$DATA_ROOT/cache/images" "$$DATA_ROOT/cache/people" \
+                    "$$DATA_ROOT/cache/theme" "$$DATA_ROOT/cache/subtitles" "$$DATA_ROOT/cache/trickplay" \
+                    "$$DATA_ROOT/cache/trailers" "$$DATA_ROOT/mounts" "$$DATA_ROOT/backups" \
+                    "$$DATA_ROOT/plugins" "$$DATA_ROOT/meilisearch" "$$DATA_ROOT/ai/models" \
+                    "$$DATA_ROOT/mail" "$$DATA_ROOT/emails" "$$APP_LOGS" "$$LOGGER_LOGS"
+                chown root:root "$$LOGGER_LOGS"
+                chmod 0755 "$$LOGGER_LOGS"
+                chown -R 1000:1000 \
+                    "$$DATA_ROOT/advertisements" "$$DATA_ROOT/avatars" "$$DATA_ROOT/config" \
+                    "$$DATA_ROOT/mounts" "$$DATA_ROOT/backups" "$$DATA_ROOT/plugins" \
+                    "$$DATA_ROOT/mail" "$$DATA_ROOT/emails" "$$APP_LOGS" \
+                    "$$DATA_ROOT/cache" "$$DATA_ROOT/ai"
+                chown 70:70 "$$DATA_ROOT/database"
+                chmod 0755 "$$DATA_ROOT/plugins"
+                chown 1000:1000 /run/flixer-secrets
+                chmod 0755 /run/flixer-secrets
+                touch /run/flixer-secrets/logger-ca.crt
+                chmod 0644 /run/flixer-secrets/logger-ca.crt
+                install -d -o 1000 -g 1000 -m 0700 /run/flixer-secrets/logger
+                mkdir -p "$$LOGGER_LOGS/logger"
+                chown -R 1000:1000 "$$LOGGER_LOGS/logger"
+                install -d -o 1000 -g 1000 -m 0700 "$$LOGGER_LOGS/logger"
+                touch "$$LOGGER_LOGS/logger/tls.crt" "$$LOGGER_LOGS/logger/tls.key"
+                chown 1000:1000 "$$LOGGER_LOGS/logger/tls.crt" "$$LOGGER_LOGS/logger/tls.key"
+                chmod 0644 "$$LOGGER_LOGS/logger/tls.crt"
+                chmod 0600 "$$LOGGER_LOGS/logger/tls.key"
+        volumes:
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}:/data
+            - flixer-secrets:/run/flixer-secrets
+        restart: "no"
+
+    nginx-config-init:
+        image: ${FLIXER_IMAGE:-flixermedia/flixer}:${FLIXER_VERSION:-latest}
+        user: "0:0"
+        entrypoint: ["/bin/sh", "-c"]
+        command:
+            - |
+                set -e
+                mkdir -p /data/nginx
+                if [ -f /opt/resources/nginx.conf ] && [ -s /opt/resources/nginx.conf ]; then
+                    cp /opt/resources/nginx.conf /data/nginx/nginx.conf
+                elif [ -f /data/nginx/nginx.conf ] && [ -s /data/nginx/nginx.conf ]; then
+                    echo "Warning: image has no Nginx template; using existing /data/nginx/nginx.conf." >&2
+                else
+                    echo "Error: image has no Nginx template." >&2
+                    exit 1
+                fi
+                chmod 0644 /data/nginx/nginx.conf
+                if [ -f /opt/resources/maintenance.html ] && [ -s /opt/resources/maintenance.html ]; then
+                    cp /opt/resources/maintenance.html /data/nginx/maintenance.html
+                    chmod 0644 /data/nginx/maintenance.html
+                fi
+        depends_on:
+            data-init:
+                condition: service_completed_successfully
+        volumes:
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}:/data
+        restart: "no"
+
+    logger-cert-init:
+        image: ${LOGGER_IMAGE:-flixermedia/flixer-logger}:${LOGGER_VERSION:-latest}
+        user: "1000:1000"
+        command: ["--init-cert"]
+        depends_on:
+            data-init:
+                condition: service_completed_successfully
+        volumes:
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/logs/logger:/data/logs/logger
+        restart: "no"
+
+    logger:
+        image: ${LOGGER_IMAGE:-flixermedia/flixer-logger}:${LOGGER_VERSION:-latest}
+        user: "1000:1000"
+        environment:
+            FLIXER_URL: http://api:8081
+            SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+        command:
+            - --data-dir
+            - /data
+            - --listen
+            - 0.0.0.0:8098
+            - --bootstrap-owner-file
+            - /run/flixer-secrets/logger/owner
+            - --tls-cert
+            - /data/logs/logger/tls.crt
+            - --tls-key
+            - /data/logs/logger/tls.key
+            - --checkpoint-dir
+            - /data/logs/logger/checkpoints
+        depends_on:
+            logger-cert-init:
+                condition: service_completed_successfully
+        volumes:
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/logs/logger:/data/logs/logger
+            - flixer-secrets:/run/flixer-secrets
+        expose:
+            - "8098"
+        healthcheck:
+            test: ["CMD-SHELL", "wget -q --no-check-certificate -O /dev/null https://127.0.0.1:8098/api/health/ready || exit 1"]
+            interval: 15s
+            timeout: 5s
+            retries: 5
+            start_period: 15s
+        restart: unless-stopped
+        init: true
+
+    api:
+        image: ${FLIXER_IMAGE:-flixermedia/flixer}:${FLIXER_VERSION:-latest}
+        depends_on:
+            data-init:
+                condition: service_completed_successfully
+            logger-cert-init:
+                condition: service_completed_successfully
+            postgres:
+                condition: service_healthy
+        environment:
+            PORT: 8081
+            FLIXER_PLUGIN_LOCAL_IMPORTS: ${FLIXER_PLUGIN_LOCAL_IMPORTS:-false}
+            APP_SECRET_FILE: /run/flixer-secrets/app-secret
+            FLIXER_LOGGER_CONTROL_SOCKET: /run/flixer-secrets/logger-control.sock
+            FLIXER_LOGGER_LOCAL_OWNER_FILE: /run/flixer-secrets/logger/owner
+            FLIXER_LOGGER_LOCAL_ENDPOINT: https://logger:8098
+            NODE_EXTRA_CA_CERTS: /run/flixer-secrets/logger-ca.crt
+            DATA_PATH: /data
+            STREAM_MEDIA_ROOT: /media
+            STREAMER_PUBLIC_URL: ""
+            STREAMER_INTERNAL_URL: http://streamer:8091
+            INDEXER_URL: http://indexer:8092
+            FLIXER_AI_URL: http://ai:8094
+            WEB_INTERNAL_URL: http://web
+            UPDATER_URL: http://flixer-updater:8093
+            MEILISEARCH_URL: http://meilisearch:7700
+            MAIL_PROXY_PROTOCOL: "true"
+        volumes:
+            - ${MEDIA_PATH:-/mnt/tank/media}:/media:ro
+            - flixer-secrets:/run/flixer-secrets
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/logs/logger/tls.crt:/run/flixer-secrets/logger-ca.crt:ro
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/advertisements:/data/advertisements
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/avatars:/data/avatars
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/config:/data/config
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/cache:/data/cache
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/nginx:/data/nginx
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/backups:/data/backups
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/mounts:/data/mounts
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/plugins:/data/plugins
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/mail:/data/mail
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/emails:/data/emails
+        expose:
+            - "8081"
+            - "2525"
+        healthcheck:
+            test:
+                - CMD
+                - node
+                - -e
+                - "fetch('http://127.0.0.1:8081/healthz',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+            interval: 15s
+            timeout: 5s
+            retries: 5
+            start_period: 45s
+        restart: unless-stopped
+        init: true
+
+    streamer:
+        image: ${STREAMER_IMAGE:-flixermedia/flixer-streamer}:${STREAMER_VERSION:-latest}
+        depends_on:
+            data-init:
+                condition: service_completed_successfully
+        environment:
+            PORT: 8091
+            APP_SECRET_FILE: /run/flixer-secrets/app-secret
+            FLIXER_LOGGER_CONTROL_SOCKET: /run/flixer-secrets/logger-control.sock
+            FLIXER_LOGGER_CA_FILE: /run/flixer-secrets/logger-ca.crt
+            TRANSCODE_DIR: /var/cache/flixer/transcode
+            TRICKPLAY_DIR: /data/cache/trickplay
+            FLIXER_URL: http://api:8081
+        volumes:
+            - ${MEDIA_PATH:-/mnt/tank/media}:/media:ro
+            - flixer-secrets:/run/flixer-secrets:ro
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/logs/logger/tls.crt:/run/flixer-secrets/logger-ca.crt:ro
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/cache:/data/cache:ro
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/advertisements:/data/advertisements:ro
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/mounts:/data/mounts:ro
+        # Uncomment for Intel Quick Sync / AMD VA-API hardware transcoding:
+        # devices:
+        #     - /dev/dri:/dev/dri
+        # group_add:
+        #     - "${VIDEO_GID:-44}"
+        #     - "${RENDER_GID:-107}"
+        expose:
+            - "8091"
+        healthcheck:
+            test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8091/streamer/healthz >/dev/null || exit 1"]
+            interval: 15s
+            timeout: 5s
+            retries: 5
+            start_period: 120s
+        restart: unless-stopped
+        init: true
+
+    indexer:
+        image: ${INDEXER_IMAGE:-flixermedia/flixer-indexer}:${INDEXER_VERSION:-latest}
+        depends_on:
+            data-init:
+                condition: service_completed_successfully
+            redis:
+                condition: service_healthy
+        environment:
+            PORT: 8092
+            ROLE: all
+            FLIXER_URL: http://api:8081
+            APP_SECRET_FILE: /run/flixer-secrets/app-secret
+            FLIXER_LOGGER_CONTROL_SOCKET: /run/flixer-secrets/logger-control.sock
+            FLIXER_LOGGER_CA_FILE: /run/flixer-secrets/logger-ca.crt
+            CACHE_PATH: /data/cache
+            PLUGINS_PATH: /data/plugins/installed
+            TRICKPLAY_DIR: /data/cache/trickplay
+        volumes:
+            - ${MEDIA_PATH:-/mnt/tank/media}:/media
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/cache:/data/cache
+            - flixer-secrets:/run/flixer-secrets:ro
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/logs/logger/tls.crt:/run/flixer-secrets/logger-ca.crt:ro
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/mounts:/data/mounts
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/plugins:/data/plugins:ro
+        expose:
+            - "8092"
+        restart: unless-stopped
+        init: true
+
+    ai:
+        image: ${AI_IMAGE:-flixermedia/flixer-ai}:${AI_VERSION:-latest}
+        profiles: ["ai"]
+        depends_on:
+            data-init:
+                condition: service_completed_successfully
+            api:
+                condition: service_healthy
+        environment:
+            PORT: 8094
+            DATA_DIR: /data
+            MODELS_DIR: /data/ai/models
+            FLIXER_URL: http://api:8081
+            FLIXER_INTERNAL_TOKEN_FILE: /run/flixer-secrets/app-secret
+            FLIXER_LOGGER_CONTROL_SOCKET: /run/flixer-secrets/logger-control.sock
+            FLIXER_LOGGER_CA_FILE: /run/flixer-secrets/logger-ca.crt
+            RECOMMENDER_PROFILE: ${RECOMMENDER_PROFILE:-auto}
+            ALLOW_DOWNLOADS: ${AI_ALLOW_DOWNLOADS:-true}
+            SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+        volumes:
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/ai:/data/ai
+            - flixer-secrets:/run/flixer-secrets:ro
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/logs/logger/tls.crt:/run/flixer-secrets/logger-ca.crt:ro
+        expose:
+            - "8094"
+        restart: unless-stopped
+        init: true
+
+    turn:
+        image: coturn/coturn:4.6
+        profiles: ["calls"]
+        depends_on:
+            api:
+                condition: service_healthy
+        entrypoint:
+            - /bin/sh
+            - -c
+            - |
+                while [ ! -s /run/flixer-secrets/app-secret ]; do sleep 1; done
+                SECRET="$$(printf 'flixer:calls-turn:v1:%s' "$$(cat /run/flixer-secrets/app-secret)" | sha256sum | cut -d' ' -f1)"
+                exec turnserver -n --use-auth-secret --static-auth-secret="$$SECRET" --realm=${CALLS_TURN_REALM:-flixer} \
+                    --fingerprint --no-cli --no-multicast-peers --min-port=49160 --max-port=49200 \
+                    --denied-peer-ip=10.0.0.0-10.255.255.255 --denied-peer-ip=172.16.0.0-172.31.255.255 \
+                    --denied-peer-ip=192.168.0.0-192.168.255.255 --denied-peer-ip=127.0.0.0-127.255.255.255
+        volumes:
+            - flixer-secrets:/run/flixer-secrets:ro
+        ports:
+            - "3478:3478/udp"
+            - "3478:3478/tcp"
+            - "49160-49200:49160-49200/udp"
+        restart: unless-stopped
+
+    postgres:
+        image: postgres:16-alpine
+        depends_on:
+            data-init:
+                condition: service_completed_successfully
+        environment:
+            POSTGRES_USER: flixer
+            POSTGRES_PASSWORD: flixer
+            POSTGRES_DB: flixer
+        volumes:
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/database:/var/lib/postgresql/data
+        healthcheck:
+            test: ["CMD-SHELL", "pg_isready -U flixer -d flixer"]
+            interval: 10s
+            timeout: 3s
+            retries: 5
+        restart: unless-stopped
+
+    redis:
+        image: redis:7-alpine
+        command: ["redis-server", "--appendonly", "yes"]
+        volumes:
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/redis-data:/data
+        healthcheck:
+            test: ["CMD", "redis-cli", "ping"]
+            interval: 10s
+            timeout: 3s
+            retries: 5
+        restart: unless-stopped
+
+    meilisearch:
+        image: getmeili/meilisearch:v1.12
+        depends_on:
+            data-init:
+                condition: service_completed_successfully
+        environment:
+            MEILI_ENV: production
+            MEILI_NO_ANALYTICS: "true"
+            MEILI_EXPERIMENTAL_DISABLE_VECTOR_STORE: "true"
+        command:
+            - /bin/sh
+            - -c
+            - |
+                while [ ! -s /run/flixer-secrets/app-secret ]; do sleep 1; done
+                export MEILI_MASTER_KEY="$$(cat /run/flixer-secrets/app-secret)"
+                exec /bin/meilisearch
+        volumes:
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/meilisearch:/meili_data
+            - flixer-secrets:/run/flixer-secrets:ro
+        healthcheck:
+            test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:7700/health >/dev/null || exit 1"]
+            interval: 15s
+            timeout: 5s
+            retries: 5
+            start_period: 30s
+        restart: unless-stopped
+
+    web:
+        image: ${WEB_IMAGE:-flixermedia/flixer-web}:${WEB_VERSION:-latest}
+        expose:
+            - "80"
+        healthcheck:
+            test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
+            interval: 15s
+            timeout: 5s
+            retries: 5
+            start_period: 10s
+        restart: unless-stopped
+
+    flixer-updater:
+        image: ${UPDATER_IMAGE:-flixermedia/flixer-updater}:${UPDATER_VERSION:-latest}
+        depends_on:
+            data-init:
+                condition: service_completed_successfully
+        environment:
+            STREAM_TOKEN_SECRET_FILE: /run/flixer-secrets/app-secret
+            SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+            FLIXER_LOGGER_CONTROL_SOCKET: /run/flixer-secrets/logger-control.sock
+            FLIXER_LOGGER_CA_FILE: /run/flixer-secrets/logger-ca.crt
+            DATA_PATH: /data
+        volumes:
+            - /var/run/docker.sock:/var/run/docker.sock
+            - flixer-secrets:/run/flixer-secrets
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/logs/logger/tls.crt:/run/flixer-secrets/logger-ca.crt:ro
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/config:/data/config
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/cache:/data/cache
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/avatars:/data/avatars
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/advertisements:/data/advertisements
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/plugins:/data/plugins
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/nginx:/data/nginx
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/updater-state:/state
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/backups:/data/backups
+        expose:
+            - "8093"
+        restart: unless-stopped
+
+    proxy:
+        image: nginx:alpine
+        command:
+            - /bin/sh
+            - -c
+            - |
+                if ! grep -q "stream {" /etc/nginx/nginx.conf; then
+                    printf '\nstream {\n    resolver 127.0.0.11 valid=30s;\n    server {\n        listen 25;\n        proxy_pass api:2525;\n        proxy_protocol on;\n    }\n}\n' >> /etc/nginx/nginx.conf
+                fi
+                exec nginx -g 'daemon off;'
+        volumes:
+            - ${DATA_DIR:-/mnt/tank/apps/flixer}/nginx:/etc/nginx/conf.d:ro
+        ports:
+            - "${HTTP_PORT:-8080}:80"
+            - "${SMTP_PORT:-25}:25"
+        depends_on:
+            nginx-config-init:
+                condition: service_completed_successfully
+            api:
+                condition: service_healthy
+            streamer:
+                condition: service_healthy
+            web:
+                condition: service_healthy
+        healthcheck:
+            test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/healthz || exit 1"]
+            interval: 15s
+            timeout: 5s
+            retries: 3
+        restart: unless-stopped
+
+volumes:
+    flixer-secrets:
