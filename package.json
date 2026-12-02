@@ -1,6 +1,6 @@
 {
 	"name": "flixer",
-	"version": "1.13.26",
+	"version": "1.13.27",
 	"description": "",
 	"scripts": {
 		"build": "npm run barrels && tsed build",
