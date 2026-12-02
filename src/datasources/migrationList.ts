@@ -37,6 +37,7 @@ import { CreateFederatedChatAndCalls1798300000056 } from "../migrations/createFe
 import { CreateFederatedPayments1798300000057 } from "../migrations/createFederatedPayments1798300000057.js";
 import { AddMetadataProvenance1798300000058 } from "../migrations/addMetadataProvenance1798300000058.js";
 import { CreateBuddyMediaTransfers1798300000059 } from "../migrations/createBuddyMediaTransfers1798300000059.js";
+import { AddApiKeyScopes1798400000000 } from "../migrations/addApiKeyScopes1798400000000.js";
 import { CreateMailServer1798000000000 } from "../migrations/createMailServer1798000000000.js";
 import { CreateUserAccessPolicies1798200000000 } from "../migrations/createUserAccessPolicies1798200000000.js";
 import { CreatePayments1798300000000 } from "../migrations/createPayments1798300000000.js";
@@ -246,4 +247,5 @@ export const MIGRATIONS = [
 	CreateFederatedPayments1798300000057,
 	AddMetadataProvenance1798300000058,
 	CreateBuddyMediaTransfers1798300000059,
+	AddApiKeyScopes1798400000000,
 ];

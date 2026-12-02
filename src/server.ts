@@ -19,6 +19,9 @@ import { isTrustedProxy } from "./config/trustedProxies.js";
 import { DefaultDataSource } from "./datasources/defaultDataSource.datasource.js";
 import { RlsDataSource } from "./datasources/rlsDataSource.datasource.js";
 import { AuthService } from "./api/auth/authService.js";
+import { ApiKeyService } from "./api/apiKeys/apiKeyService.js";
+import { requiredScopeForRequest } from "./api/apiKeys/apiKeyScopePolicy.js";
+import { hasApiKeyScope } from "./api/apiKeys/apiKeyScopes.js";
 import { shouldBlockForMaintenance } from "./api/settings/maintenanceGuard.js";
 import { applyRlsSession, runInRlsScope } from "./datasources/rlsContext.js";
 import { JobScheduler } from "./jobs/jobScheduler.js";
@@ -116,6 +119,7 @@ export class Server {
 	@Inject(DefaultDataSource) private readonly dataSource!: DefaultDataSource;
 	@Inject(RlsDataSource) private readonly rlsDataSource!: RlsDataSource;
 	@Inject(AuthService) private readonly authService!: AuthService;
+	@Inject(ApiKeyService) private readonly apiKeys!: ApiKeyService;
 
 	$beforeRoutesInit(): void {
 		const fastify = this.app.getApp() as FastifyInstance;
@@ -147,6 +151,42 @@ export class Server {
 					message: "Flixer is in maintenance mode. Please check back in a moment.",
 					maintenance: true,
 					status: 503,
+				});
+				return reply;
+			}
+		});
+
+		fastify.addHook("onRequest", async (request, reply) => {
+			const path = request.url.split("?")[0] || "";
+			if (!path.startsWith("/api/")) return;
+			const token = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
+			if (!token || !this.apiKeys.isApiKey(token)) return;
+			try {
+				const { key } = await this.apiKeys.authenticateWithKey(token);
+				const requiredScope = requiredScopeForRequest(request.method, path);
+				if (requiredScope === null) {
+					reply.code(403).send({
+						name: "FORBIDDEN",
+						message: "API keys cannot access API key management endpoints.",
+						status: 403,
+					});
+					return reply;
+				}
+				if (!hasApiKeyScope(key.scopes, requiredScope)) {
+					reply.code(403).send({
+						name: "FORBIDDEN",
+						message: `API key lacks required scope: ${requiredScope}`,
+						status: 403,
+					});
+					return reply;
+				}
+			} catch (error) {
+				const status = (error as { status?: number })?.status === 401 ? 401 : 403;
+				const message = error instanceof Error ? error.message : "Invalid API key.";
+				reply.code(status).send({
+					name: status === 401 ? "UNAUTHORIZED" : "FORBIDDEN",
+					message,
+					status,
 				});
 				return reply;
 			}

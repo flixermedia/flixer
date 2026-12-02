@@ -26,6 +26,13 @@ export class ApiKey {
 	@Column({ name: "key_hash", type: "varchar", length: 64, unique: true })
 	keyHash!: string;
 
+	/** Granted permission scopes (e.g. ["*"] or ["media:read", "libraries:write"]). */
+	@Column({ type: "jsonb", default: () => "'[\"*\"]'::jsonb" })
+	scopes!: string[];
+
+	@Column({ name: "expires_at", type: "timestamptz", nullable: true })
+	expiresAt!: Date | null;
+
 	@CreateDateColumn({ name: "created_at", type: "timestamptz" })
 	createdAt!: Date;
 
