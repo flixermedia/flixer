@@ -246,6 +246,11 @@ export class MediaHomeController {
 		await this.trailers.removeTrailer(id.toLowerCase(), authorization);
 	}
 
+	@Get("/trailers/cache")
+	async listCachedTrailers(@HeaderParams("authorization") authorization?: string) {
+		return this.trailers.listCached(authorization);
+	}
+
 	/** An image's bytes. Authenticated, so the web app fetches it with its token rather than using a plain img src. */
 	@Get("/items/:id/images/:index")
 	async image(@PathParams("id") id: string, @PathParams("index", Number) index: number, @QueryParams("w", Number) width: number | undefined, @Context() ctx: PlatformContext, @HeaderParams("authorization") authorization?: string, @HeaderParams("x-flixer-app-image-cache") appCache?: string, @HeaderParams("if-none-match") validator?: string) {

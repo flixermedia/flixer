@@ -1,7 +1,7 @@
 import { Controller } from "@tsed/di";
-import { HeaderParams, PathParams } from "@tsed/platform-params";
-import { Delete, Get, Returns, Security } from "@tsed/schema";
-import { StreamsService } from "./streamsService.js";
+import { BodyParams, HeaderParams, PathParams } from "@tsed/platform-params";
+import { Delete, Get, Post, Returns, Security } from "@tsed/schema";
+import { StreamsService, type TranscodingTestInput } from "./streamsService.js";
 import { LiveService } from "../../live/liveService.js";
 
 /** Admin view of the sessions flixer-streamer is currently remuxing or transcoding. */
@@ -17,6 +17,16 @@ export class StreamsController {
 	@Get("/")
 	listSessions(@HeaderParams("authorization") authorization?: string) {
 		return this.streamsService.listSessions(authorization);
+	}
+
+	@Get("/transcoding/capabilities")
+	transcodingCapabilities(@HeaderParams("authorization") authorization?: string) {
+		return this.streamsService.getTranscodingCapabilities(authorization);
+	}
+
+	@Post("/transcoding/test")
+	testTranscoding(@BodyParams() body: TranscodingTestInput, @HeaderParams("authorization") authorization?: string) {
+		return this.streamsService.testTranscoding(body ?? {}, authorization);
 	}
 
 	@Delete("/:sessionId")

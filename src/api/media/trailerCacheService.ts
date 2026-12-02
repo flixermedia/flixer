@@ -34,13 +34,22 @@ export class TrailerCacheService {
 	}
 
 	async find(id: string, tmdbId: string, rootId?: string | null, relativePath?: string | null): Promise<string | null> {
+		const info = await this.inspect(id, tmdbId, rootId, relativePath);
+		return info?.path ?? null;
+	}
+
+	async inspect(id: string, tmdbId: string, rootId?: string | null, relativePath?: string | null): Promise<{ path: string; sizeBytes: number; updatedAt: string } | null> {
 		const name = this.relativeTrailerPath(id, tmdbId, rootId, relativePath);
 		try {
 			const info = await stat(dataPath("cache", "library", name));
 			if (!info.isFile() || info.size === 0 || info.size > MAX_BYTES) {
-				throw new Error("Cached trailer is not a valid file.");
+				return null;
 			}
-			return name;
+			return {
+				path: name,
+				sizeBytes: info.size,
+				updatedAt: info.mtime.toISOString(),
+			};
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
 			throw error;

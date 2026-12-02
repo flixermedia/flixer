@@ -51,6 +51,39 @@ export interface StreamSessionsResponse extends Omit<StreamerSessionsResponse, "
 	sessions: StreamSession[];
 }
 
+export interface TranscodeEncoderCapability {
+	id: string;
+	codec: string;
+	compiled: boolean;
+	available: boolean;
+	reason?: string;
+}
+
+export interface TranscodingCapabilitiesResponse {
+	reachable: boolean;
+	ffmpegAvailable: boolean;
+	ffmpegVersion?: string;
+	vaapiDevices: string[];
+	selectedVaapiDevice?: string;
+	encoders: TranscodeEncoderCapability[];
+	recommendedHwAccel: string;
+}
+
+export interface TranscodingTestInput {
+	hwAccel?: string;
+	preset?: string;
+	crf?: number;
+	threads?: number;
+	maxBitrateMbps?: number;
+}
+
+export interface TranscodingTestResponse {
+	ok: boolean;
+	hwAccel: string;
+	durationMs: number;
+	error?: string;
+}
+
 /** Talks to flixer-streamer's internal admin API to list and cancel playback sessions. */
 @Injectable()
 export class StreamsService {
@@ -88,14 +121,41 @@ export class StreamsService {
 		}
 	}
 
-	private async request(path: string, method: string, allowedStatuses: number[] = []): Promise<Response> {
+	async getTranscodingCapabilities(authorization?: string): Promise<TranscodingCapabilitiesResponse> {
+		await this.authService.requireAdmin(authorization);
+		try {
+			const response = await this.request("/streamer/admin/transcoding/capabilities", "GET");
+			const data = (await response.json()) as Omit<TranscodingCapabilitiesResponse, "reachable">;
+			return { reachable: true, ...data };
+		} catch {
+			return {
+				reachable: false,
+				ffmpegAvailable: false,
+				vaapiDevices: [],
+				encoders: [],
+				recommendedHwAccel: "none",
+			};
+		}
+	}
+
+	async testTranscoding(input: TranscodingTestInput, authorization?: string): Promise<TranscodingTestResponse> {
+		await this.authService.requireAdmin(authorization);
+		const response = await this.request("/streamer/admin/transcoding/test", "POST", [], input, 20_000);
+		return (await response.json()) as TranscodingTestResponse;
+	}
+
+	private async request(path: string, method: string, allowedStatuses: number[] = [], body?: unknown, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {
 		const baseUrl = (appConfig().get("streamerInternalUrl") || "http://localhost:8091").replace(/\/+$/, "");
 		let response: Response;
 		try {
 			response = await fetch(`${baseUrl}${path}`, {
 				method,
-				headers: { authorization: `Bearer ${this.adminKey()}` },
-				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+				headers: {
+					authorization: `Bearer ${this.adminKey()}`,
+					...(body !== undefined ? { "content-type": "application/json" } : {}),
+				},
+				body: body !== undefined ? JSON.stringify(body) : undefined,
+				signal: AbortSignal.timeout(timeoutMs),
 			});
 		} catch (error) {
 			if (error instanceof Error && error.name === "TimeoutError") {

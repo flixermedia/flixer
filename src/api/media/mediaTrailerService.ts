@@ -82,4 +82,58 @@ export class MediaTrailerService {
 		if (!item || !tmdbId || !/^[1-9]\d*$/.test(tmdbId)) throw new NotFound("Cached trailer not found.");
 		await this.cache.remove(item.id, tmdbId, item.rootId, item.relativePath);
 	}
+
+	async listCached(authorization?: string): Promise<{
+		enabled: boolean;
+		totalBytes: number;
+		items: Array<{
+			mediaId: string;
+			title: string;
+			type: "movie" | "series";
+			year: number | null;
+			tmdbId: string;
+			path: string;
+			sizeBytes: number;
+			updatedAt: string;
+		}>;
+	}> {
+		await this.auth.requireAdmin(authorization);
+		const enabled = (await this.dataSource.getRepository(Setting).findOneBy({ key: "trailers_cache_enabled" }))?.value === true;
+		const rows = await this.dataSource
+			.getRepository(MediaItem)
+			.createQueryBuilder("item")
+			.where("item.type IN (:...types)", { types: ["movie", "series"] })
+			.andWhere("item.is_placeholder = false")
+			.orderBy("item.title", "ASC")
+			.getMany();
+		const items: Array<{
+			mediaId: string;
+			title: string;
+			type: "movie" | "series";
+			year: number | null;
+			tmdbId: string;
+			path: string;
+			sizeBytes: number;
+			updatedAt: string;
+		}> = [];
+		let totalBytes = 0;
+		for (const row of rows) {
+			const tmdbId = row.providerIds?.tmdb;
+			if (!tmdbId || !/^[1-9]\d*$/.test(tmdbId)) continue;
+			const info = await this.cache.inspect(row.id, tmdbId, row.rootId, row.relativePath);
+			if (!info) continue;
+			totalBytes += info.sizeBytes;
+			items.push({
+				mediaId: row.id,
+				title: row.title,
+				type: row.type === "series" ? "series" : "movie",
+				year: row.year ?? null,
+				tmdbId,
+				path: info.path,
+				sizeBytes: info.sizeBytes,
+				updatedAt: info.updatedAt,
+			});
+		}
+		return { enabled, totalBytes, items };
+	}
 }
