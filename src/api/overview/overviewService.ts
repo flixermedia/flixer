@@ -116,9 +116,9 @@ export class OverviewService {
 	private async streamerStatus() {
 		try {
 			const data = await this.streams.fetchSessions();
-			return { reachable: true, transcodingAvailable: data.transcodingAvailable, activeTranscodes: data.activeTranscodes, maxTranscodes: data.maxTranscodes, sessions: data.sessions.length };
+			return { reachable: true, transcodingAvailable: data.transcodingAvailable, activeTranscodes: data.activeTranscodes, maxTranscodes: data.maxTranscodes, sessions: data.sessions.length, gpu: data.gpu };
 		} catch {
-			return { reachable: false, transcodingAvailable: false, activeTranscodes: 0, maxTranscodes: 0, sessions: 0 };
+			return { reachable: false, transcodingAvailable: false, activeTranscodes: 0, maxTranscodes: 0, sessions: 0, gpu: undefined };
 		}
 	}
 }

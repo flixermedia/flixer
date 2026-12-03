@@ -36,11 +36,32 @@ interface StreamerSession {
 	pid?: number;
 }
 
+export interface StreamerGPUDevice {
+	index: number;
+	name: string;
+	vendor: string;
+	utilizationPct?: number;
+	encoderPct?: number;
+	decoderPct?: number;
+	memoryUsedMb?: number;
+	memoryTotalMb?: number;
+	temperatureC?: number;
+}
+
+export interface StreamerGPUStatus {
+	hwAccel: string;
+	enabled: boolean;
+	available: boolean;
+	reason?: string;
+	devices: StreamerGPUDevice[];
+}
+
 interface StreamerSessionsResponse {
 	transcodingAvailable: boolean;
 	maxTranscodes: number;
 	activeTranscodes: number;
 	sessions: StreamerSession[];
+	gpu?: StreamerGPUStatus;
 }
 
 interface StreamSession extends StreamerSession {
