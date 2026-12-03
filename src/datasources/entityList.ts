@@ -88,6 +88,8 @@ import { BuddySyncState } from "../entities/buddySyncState.entity.js";
 import { ChatFederatedOutbox } from "../entities/chatFederatedOutbox.entity.js";
 import { ChatRemoteMember } from "../entities/chatRemoteMember.entity.js";
 import { FederatedCheckoutSession } from "../entities/federatedCheckoutSession.entity.js";
+import { RadioPhraseCache } from "../entities/radioPhraseCache.entity.js";
+import { RadioStation } from "../entities/radioStation.entity.js";
 import { FederatedEntitlement } from "../entities/federatedEntitlement.entity.js";
 import { FederatedFriendship } from "../entities/federatedFriendship.entity.js";
 import { RemoteUser } from "../entities/remoteUser.entity.js";
@@ -213,4 +215,6 @@ export const ENTITIES = [
 	FederatedCheckoutSession,
 	FederatedEntitlement,
 	BuddyMediaTransfer,
+	RadioPhraseCache,
+	RadioStation,
 ];

@@ -1,4 +1,6 @@
 import { CreateExternalIdentities1798300000021 } from "../migrations/createExternalIdentities1798300000021.js";
+import { CreateRadioPhraseCache1798400000001 } from "../migrations/createRadioPhraseCache1798400000001.js";
+import { CreateRadioStations1798400000002 } from "../migrations/createRadioStations1798400000002.js";
 import { CreateExternalAuthFlows1798300000022 } from "../migrations/createExternalAuthFlows1798300000022.js";
 import { LinkExternalAuthToPlugin1798300000023 } from "../migrations/linkExternalAuthToPlugin1798300000023.js";
 import { AddExternalAuthFlowNonce1798300000024 } from "../migrations/addExternalAuthFlowNonce1798300000024.js";
@@ -248,4 +250,6 @@ export const MIGRATIONS = [
 	AddMetadataProvenance1798300000058,
 	CreateBuddyMediaTransfers1798300000059,
 	AddApiKeyScopes1798400000000,
+	CreateRadioPhraseCache1798400000001,
+	CreateRadioStations1798400000002,
 ];

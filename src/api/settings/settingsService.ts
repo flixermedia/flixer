@@ -144,6 +144,14 @@ export class SettingsService {
 				throw new BadRequest("Enter the new TURN secret instead of the masked placeholder.");
 			}
 		}
+		if (key === "radio_elevenlabs_api_key") {
+			if (typeof request.value !== "string" || request.value.length > 512) {
+				throw new BadRequest("The radio_elevenlabs_api_key setting must be text of at most 512 characters.");
+			}
+			if (request.value === SECRET_MASK) {
+				throw new BadRequest("Enter the new ElevenLabs API key instead of the masked placeholder.");
+			}
+		}
 		if (key === "widevine_drm_enabled" && typeof request.value !== "boolean") {
 			throw new BadRequest("The widevine_drm_enabled setting must be a boolean.");
 		}
@@ -325,7 +333,7 @@ export class SettingsService {
 	}
 
 	private toPublicSetting(setting: Setting): PublicSetting {
-		const isSecret = setting.key === "smtp_password" || setting.key === "requests_webhook_token" || setting.key === "calls_turn_secret";
+		const isSecret = setting.key === "smtp_password" || setting.key === "requests_webhook_token" || setting.key === "calls_turn_secret" || setting.key === "radio_elevenlabs_api_key";
 		return {
 			key: setting.key,
 			value: isSecret ? (setting.value ? SECRET_MASK : "") : this.indexerSettings.mask(setting.key, setting.value),
