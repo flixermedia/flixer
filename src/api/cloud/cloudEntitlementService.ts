@@ -67,6 +67,8 @@ function validateRedirectUri(raw: string): string {
 @Injectable()
 export class CloudEntitlementService {
 
+	private refreshInFlight: Promise<StoredCloudLinkState> | null = null;
+
 	constructor(@Inject(DefaultDataSource) private readonly dataSource: DataSource) {}
 
 	private getCloudWebUrl(): string {
@@ -403,27 +405,20 @@ export class CloudEntitlementService {
 
 		try {
 			if (Date.now() + TOKEN_REFRESH_BUFFER_MS >= stored.accessTokenExpiresAt) {
-				const refreshed = await this.postTokenEndpoint({
-					grant_type: "refresh_token",
-					client_id: OAUTH_CLIENT_ID,
-					refresh_token: refreshToken,
-				});
-				accessToken = refreshed.access_token;
-				refreshToken = refreshed.refresh_token;
-				stored.accessTokenEncrypted = encryptCloudSecret(accessToken);
-				stored.refreshTokenEncrypted = encryptCloudSecret(refreshToken);
-				stored.accessTokenExpiresAt = Date.now() + refreshed.expires_in * 1000;
+				const next = await this.refreshStoredTokens();
+				accessToken = decryptCloudSecret(next.accessTokenEncrypted);
 			}
 
+			const latestStored = (await this.getSetting<StoredCloudLinkState>(CLOUD_LINK_SETTING)) ?? stored;
 			const entitlements = await this.fetchEntitlements(accessToken);
 			const instanceId = await this.getSetting<string>(CLOUD_INSTANCE_ID_SETTING);
 			const verified = verifyEntitlementsToken(entitlements.entitlementsToken ?? "", {
-				linkId: stored.linkId,
+				linkId: latestStored.linkId,
 				instanceId,
 			});
 			const syncedIso = verified.syncedAt || new Date().toISOString();
 			const updated: StoredCloudLinkState = {
-				...stored,
+				...latestStored,
 				entitlementsTokenEncrypted: encryptCloudSecret(entitlements.entitlementsToken!),
 				account: verified.account,
 				plans: verified.plans,
@@ -458,32 +453,57 @@ export class CloudEntitlementService {
 		}
 	}
 
-	async getValidAccessToken(): Promise<string> {
-		const stored = await this.getSetting<StoredCloudLinkState>(CLOUD_LINK_SETTING);
-		if (!stored) {
-			throw new Forbidden("Flixer Cloud is not connected.");
+	private async refreshStoredTokens(): Promise<StoredCloudLinkState> {
+		if (this.refreshInFlight) {
+			return this.refreshInFlight;
 		}
-		let accessToken: string;
-		let refreshToken: string;
-		try {
-			accessToken = decryptCloudSecret(stored.accessTokenEncrypted);
-			refreshToken = decryptCloudSecret(stored.refreshTokenEncrypted);
-		} catch {
-			throw new ServiceUnavailable("Stored Flixer Cloud credentials could not be decrypted.");
-		}
-		if (Date.now() + TOKEN_REFRESH_BUFFER_MS >= stored.accessTokenExpiresAt) {
+		this.refreshInFlight = (async () => {
+			const current = await this.getSetting<StoredCloudLinkState>(CLOUD_LINK_SETTING);
+			if (!current) {
+				throw new Forbidden("Flixer Cloud is not connected.");
+			}
+			if (Date.now() + TOKEN_REFRESH_BUFFER_MS < current.accessTokenExpiresAt) {
+				return current;
+			}
+			const refreshToken = decryptCloudSecret(current.refreshTokenEncrypted);
 			const refreshed = await this.postTokenEndpoint({
 				grant_type: "refresh_token",
 				client_id: OAUTH_CLIENT_ID,
 				refresh_token: refreshToken,
 			});
-			accessToken = refreshed.access_token;
-			stored.accessTokenEncrypted = encryptCloudSecret(accessToken);
-			stored.refreshTokenEncrypted = encryptCloudSecret(refreshed.refresh_token);
-			stored.accessTokenExpiresAt = Date.now() + refreshed.expires_in * 1000;
-			await this.setSetting(CLOUD_LINK_SETTING, stored);
+			const updated: StoredCloudLinkState = {
+				...current,
+				accessTokenEncrypted: encryptCloudSecret(refreshed.access_token),
+				refreshTokenEncrypted: encryptCloudSecret(refreshed.refresh_token),
+				accessTokenExpiresAt: Date.now() + refreshed.expires_in * 1000,
+			};
+			await this.setSetting(CLOUD_LINK_SETTING, updated);
+			return updated;
+		})().finally(() => {
+			this.refreshInFlight = null;
+		});
+		return this.refreshInFlight;
+	}
+
+	async getValidAccessToken(): Promise<string> {
+		const stored = await this.getSetting<StoredCloudLinkState>(CLOUD_LINK_SETTING);
+		if (!stored) {
+			throw new Forbidden("Flixer Cloud is not connected.");
 		}
-		return accessToken;
+		try {
+			if (Date.now() + TOKEN_REFRESH_BUFFER_MS >= stored.accessTokenExpiresAt) {
+				const next = await this.refreshStoredTokens();
+				return decryptCloudSecret(next.accessTokenEncrypted);
+			}
+			return decryptCloudSecret(stored.accessTokenEncrypted);
+		} catch (error: unknown) {
+			const typed = error as Error & { oauthError?: string; status?: number };
+			if (typed.oauthError === "invalid_grant" || typed.oauthError === "invalid_token" || typed.status === 401 || typed.status === 403) {
+				await this.deleteSetting(CLOUD_LINK_SETTING);
+				throw new Forbidden(typed.message || "Flixer Cloud link was revoked.");
+			}
+			throw new ServiceUnavailable(error instanceof Error ? error.message : "Stored Flixer Cloud credentials could not be refreshed.");
+		}
 	}
 
 	async fetchBetaManifest(): Promise<{
