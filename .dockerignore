@@ -14,7 +14,9 @@ coverage
 logs
 data
 deploy/coder
-deploy/docker
+deploy/docker/*
+!deploy/docker/docker-compose.gpu-nvidia.yml
+!deploy/docker/docker-compose.gpu-vaapi.yml
 insomnia
 packages
 scripts
