@@ -43,8 +43,8 @@ COPY --chown=node:node deploy/proxy/nginx.conf ./resources/nginx.conf
 COPY --chown=node:node deploy/proxy/maintenance.html ./resources/maintenance.html
 
 # Named volumes copy this ownership on first use, so the node user can write settings and the shared secret.
-RUN mkdir -p /var/lib/flixer/config /run/flixer-secrets /data/backups "$WORKDIR/logs" \
-	&& chown node:node "$WORKDIR" "$WORKDIR/logs" /var/lib/flixer /var/lib/flixer/config /run/flixer-secrets /data/backups
+RUN mkdir -p /var/lib/flixer/config /run/flixer-secrets /data/backups /data/radio "$WORKDIR/logs" \
+	&& chown node:node "$WORKDIR" "$WORKDIR/logs" /var/lib/flixer /var/lib/flixer/config /run/flixer-secrets /data/backups /data/radio
 USER node
 
 EXPOSE 8081

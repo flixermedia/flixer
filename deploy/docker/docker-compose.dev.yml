@@ -13,8 +13,8 @@ services:
             - -c
             - |
                 set -e
-                mkdir -p /data/advertisements /data/avatars /data/config /data/database /data/cache/images /data/cache/people /data/cache/theme /data/cache/subtitles /data/cache/trailers /data/logs /data/mounts /data/backups /data/meilisearch-dev /data/ai/models
-                chown -R 1000:1000 /data/advertisements /data/avatars /data/config /data/mounts /data/backups
+                mkdir -p /data/advertisements /data/avatars /data/config /data/database /data/cache/images /data/cache/people /data/cache/theme /data/cache/subtitles /data/cache/trailers /data/logs /data/mounts /data/backups /data/radio /data/meilisearch-dev /data/ai/models
+                chown -R 1000:1000 /data/advertisements /data/avatars /data/config /data/mounts /data/backups /data/radio
                 chown 70:70 /data/database
                 chown -R 65532:65532 /data/cache
                 chown 10001:10001 /data/ai /data/ai/models
@@ -92,6 +92,7 @@ services:
             - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/config:/data/config
             - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/cache:/data/cache
             - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/backups:/data/backups
+            - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/radio:/data/radio
             - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/mounts:/data/mounts
         expose:
             - "8081"
