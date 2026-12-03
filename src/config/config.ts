@@ -6,7 +6,8 @@ import { existsSync, readFileSync } from "node:fs";
 import loggerConfig from "./logger/index.js";
 
 const pkg = JSON.parse(readFileSync("./package.json", { encoding: "utf8" }));
-export const version: string = pkg.version;
+const envVersion = process.env.APP_VERSION?.trim();
+export const version: string = envVersion && envVersion !== "dev" ? envVersion : pkg.version;
 
 const configSources = [withOptions(DotEnvsConfigSource, { silent: true }), ...(existsSync("./config.json") ? [withOptions(JsonConfigSource, { path: "./config.json" })] : []), ...(existsSync("./config.yaml") ? [withOptions(YamlConfigSource, { path: "./config.yaml" })] : [])];
 

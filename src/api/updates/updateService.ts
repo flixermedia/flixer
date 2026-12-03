@@ -166,7 +166,7 @@ export class UpdateService {
 	async status(forceCheck = false): Promise<UpdateStatus> {
 		const configuredChannel = await this.getChannel();
 		const betaEntitled = this.cloudEntitlements ? await this.cloudEntitlements.hasFeature(BETA_PROGRAM_FEATURE).catch(() => false) : false;
-		const effectiveChannel: UpdateChannel = configuredChannel === "beta" && betaEntitled ? "beta" : "stable";
+		const effectiveChannel: UpdateChannel = configuredChannel;
 		const updaterState = await this.updaterStatus();
 		const updaterMode = updaterState?.mode ?? "compose";
 		const [installed, latest] = await Promise.all([

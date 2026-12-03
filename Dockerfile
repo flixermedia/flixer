@@ -27,7 +27,8 @@ ARG APP_VERSION=dev
 LABEL org.opencontainers.image.version=$APP_VERSION
 ENV WORKDIR=/opt \
 	PORT=8081 \
-	NODE_ENV=production
+	NODE_ENV=production \
+	APP_VERSION=$APP_VERSION
 WORKDIR $WORKDIR
 
 RUN --mount=type=cache,target=/root/.npm \
