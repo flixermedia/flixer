@@ -127,22 +127,37 @@
 			</main>
 		</div>
 		<script>
-			(function poll() {
-				fetch("/api/setup/status", { cache: "no-store" })
-					.then(function (res) {
-						if (!res.ok) return null;
-						return res.json();
-					})
-					.then(function (data) {
-						if (data && data.maintenance !== true) {
-							window.location.reload();
-							return;
-						}
-						setTimeout(poll, 4000);
-					})
-					.catch(function () {
-						setTimeout(poll, 4000);
-					});
+			(function () {
+				let checking = false;
+				let reloading = false;
+
+				function poll() {
+					if (checking || reloading) return;
+					checking = true;
+
+					fetch("/api/setup/status", { cache: "no-store" })
+						.then(function (res) {
+							if (!res.ok) throw new Error("Server unavailable");
+							return res.json();
+						})
+						.then(function (data) {
+							checking = false;
+
+							if (data && data.maintenance === false) {
+								reloading = true;
+								window.location.replace("/");
+								return;
+							}
+
+							setTimeout(poll, 4000);
+						})
+						.catch(function () {
+							checking = false;
+							setTimeout(poll, 4000);
+						});
+				}
+
+				poll();
 			})();
 		</script>
 	</body>
