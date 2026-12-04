@@ -45,6 +45,7 @@ export interface IndexerSettings {
 	language: string;
 	subtitles: IndexerSubtitleSetting;
 	themes: { enabled: boolean };
+	transcoding: { hwAccel: string; gpuDevices: string[] | null };
 	plugins: Array<{ id: string; version: string; entry: string; backendEntry?: string; streamerEntry?: string; capabilities: string[] }>;
 }
 
@@ -128,6 +129,12 @@ export class IndexerSettingsService {
 			autoFetch: subs.autoFetch !== false,
 		};
 		const themes = { enabled: value("themes_enabled") === true };
+		const hwAccel = value("transcode_hw_accel");
+		const gpuDevices = value("transcode_gpu_devices");
+		const transcoding = {
+			hwAccel: typeof hwAccel === "string" ? hwAccel : "none",
+			gpuDevices: Array.isArray(gpuDevices) ? gpuDevices.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0) : null,
+		};
 		const installations = await this.dataSource.getRepository(PluginInstallation).find({ where: { enabled: true } });
 		const plugins = installations.flatMap((installation) => {
 			const indexerTarget = installation.manifest.targets["flixer-indexer"];
@@ -153,6 +160,7 @@ export class IndexerSettingsService {
 			language: typeof language === "string" ? language : "en",
 			subtitles,
 			themes,
+			transcoding,
 			plugins,
 		};
 	}

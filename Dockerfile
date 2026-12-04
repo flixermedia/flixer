@@ -42,6 +42,7 @@ COPY --chown=node:node package.json processes.config.cjs ./
 COPY --chown=node:node resources ./resources
 COPY --chown=node:node deploy/proxy/nginx.conf ./resources/nginx.conf
 COPY --chown=node:node deploy/proxy/maintenance.html ./resources/maintenance.html
+COPY --chown=node:node docker-compose.yml ./resources/docker-compose.yml
 COPY --chown=node:node deploy/docker/docker-compose.gpu-nvidia.yml ./resources/docker-compose.gpu-nvidia.yml
 COPY --chown=node:node deploy/docker/docker-compose.gpu-vaapi.yml ./resources/docker-compose.gpu-vaapi.yml
 

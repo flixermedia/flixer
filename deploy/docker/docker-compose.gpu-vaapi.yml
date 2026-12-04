@@ -8,3 +8,9 @@ services:
         group_add:
             - "${VIDEO_GID:-44}"
             - "${RENDER_GID:-107}"
+    indexer:
+        devices:
+            - /dev/dri:/dev/dri
+        group_add:
+            - "${VIDEO_GID:-44}"
+            - "${RENDER_GID:-107}"

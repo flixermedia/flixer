@@ -308,6 +308,9 @@ services:
             MEILI_ENV: production
             MEILI_NO_ANALYTICS: "true"
             MEILI_EXPERIMENTAL_DISABLE_VECTOR_STORE: "true"
+            MEILI_MAX_INDEXING_MEMORY: ${MEILI_MAX_INDEXING_MEMORY:-512Mb}
+            MEILI_MAX_INDEXING_THREADS: ${MEILI_MAX_INDEXING_THREADS:-2}
+        mem_limit: ${MEILI_MEM_LIMIT:-2g}
         command:
             - /bin/sh
             - -c
