@@ -24,6 +24,7 @@ export interface RadioConfig {
 	djStationMentionChance: number;
 	djUseLlm: boolean;
 	duckingVolume: number;
+	djVoiceVolume: number;
 	ttsProvider: RadioTtsProvider;
 	aiVoiceId: string;
 	elevenLabsApiKey: string;
@@ -59,6 +60,7 @@ const RADIO_SETTING_KEYS = [
 	"radio_dj_station_mention_chance",
 	"radio_dj_use_llm",
 	"radio_ducking_volume",
+	"radio_dj_voice_volume",
 	"radio_tts_provider",
 	"radio_ai_voice_id",
 	"radio_elevenlabs_api_key",
@@ -119,6 +121,7 @@ export class RadioSettingsService {
 			djStationMentionChance: asNumber(map.get("radio_dj_station_mention_chance"), 0.3, 0, 1),
 			djUseLlm: map.get("radio_dj_use_llm") !== false,
 			duckingVolume: asNumber(map.get("radio_ducking_volume"), 0.18, 0.05, 0.8),
+			djVoiceVolume: asNumber(map.get("radio_dj_voice_volume"), 1.0, 0.1, 2.0),
 			ttsProvider,
 			aiVoiceId: asString(map.get("radio_ai_voice_id"), "en_US-lessac-medium"),
 			elevenLabsApiKey: typeof map.get("radio_elevenlabs_api_key") === "string" ? (map.get("radio_elevenlabs_api_key") as string).trim() : "",

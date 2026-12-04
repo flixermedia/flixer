@@ -330,6 +330,7 @@
 	{ "key": "radio_dj_station_mention_chance", "defaultValue": 0.3, "isPublic": false },
 	{ "key": "radio_dj_use_llm", "defaultValue": true, "isPublic": false },
 	{ "key": "radio_ducking_volume", "defaultValue": 0.18, "isPublic": false },
+	{ "key": "radio_dj_voice_volume", "defaultValue": 1.0, "isPublic": false },
 	{ "key": "radio_tts_provider", "defaultValue": "elevenlabs", "isPublic": false },
 	{ "key": "radio_ai_voice_id", "defaultValue": "en_US-lessac-medium", "isPublic": false },
 	{ "key": "radio_elevenlabs_api_key", "defaultValue": "", "isPublic": false },

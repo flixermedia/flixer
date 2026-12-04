@@ -595,9 +595,10 @@ export class RadioBroadcastService {
 				const holdEnd = (djDelaySec + djSec + 0.15).toFixed(2);
 				const rampUpEnd = (djDelaySec + djSec + 0.15 + 2.0).toFixed(2);
 				const d = config.duckingVolume.toFixed(2);
+				const djVol = config.djVoiceVolume.toFixed(2);
 				const volExpr = `if(lt(t,${rampDown}),1-(1-${d})*(t/${rampDown}),if(lt(t,${holdEnd}),${d},if(lt(t,${rampUpEnd}),${d}+(1-${d})*((t-${holdEnd})/2.0),1)))`;
 				filters.push(`${musicLabel}volume='${volExpr}':eval=frame[ducked]`);
-				filters.push(`[${djIdx}:a]aformat=sample_rates=44100:channel_layouts=stereo,adelay=${djDelayMs}|${djDelayMs}[dj]`);
+				filters.push(`[${djIdx}:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=${djVol},adelay=${djDelayMs}|${djDelayMs}[dj]`);
 				filters.push(`[ducked][dj]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[mixed]`);
 				outLabel = "[mixed]";
 			}

@@ -23,6 +23,7 @@ const baseConfig: RadioConfig = {
 	djStationMentionChance: 0.3,
 	djUseLlm: false,
 	duckingVolume: 0.18,
+	djVoiceVolume: 1.0,
 	ttsProvider: "elevenlabs",
 	aiVoiceId: "en_US-lessac-medium",
 	elevenLabsApiKey: "test-key",
