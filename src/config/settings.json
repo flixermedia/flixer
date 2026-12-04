@@ -95,6 +95,7 @@
 	{ "key": "transcode_threads", "defaultValue": 0, "isPublic": false },
 	{ "key": "transcode_max_bitrate_kbps", "defaultValue": 0, "isPublic": false },
 	{ "key": "transcode_max_concurrent", "defaultValue": null, "isPublic": false },
+	{ "key": "transcode_gpu_devices", "defaultValue": null, "isPublic": false },
 	{
 		"key": "indexer_language",
 		"defaultValue": "en",

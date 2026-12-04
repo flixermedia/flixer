@@ -86,6 +86,7 @@ export class StreamerRootsController {
 		const value = new Map(rows.map((row) => [row.key, row.value]));
 		const number = (key: string, fallback: number) => (typeof value.get(key) === "number" ? (value.get(key) as number) : fallback);
 		const maxConcurrent = value.get("transcode_max_concurrent");
+		const gpuDevices = value.get("transcode_gpu_devices");
 		const hwAccel = value.get("transcode_hw_accel");
 		const preset = value.get("transcode_preset");
 		return {
@@ -95,6 +96,7 @@ export class StreamerRootsController {
 			threads: number("transcode_threads", 0),
 			maxBitrateKbps: number("transcode_max_bitrate_kbps", 0),
 			maxConcurrent: typeof maxConcurrent === "number" ? maxConcurrent : null,
+			gpuDevices: Array.isArray(gpuDevices) ? gpuDevices.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0) : null,
 		};
 	}
 

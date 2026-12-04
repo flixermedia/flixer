@@ -86,6 +86,7 @@ export interface TranscodingCapabilitiesResponse {
 	ffmpegVersion?: string;
 	vaapiDevices: string[];
 	selectedVaapiDevice?: string;
+	gpus?: Array<{ id: string; name: string; vendor: string; hwAccel: string }>;
 	encoders: TranscodeEncoderCapability[];
 	recommendedHwAccel: string;
 }

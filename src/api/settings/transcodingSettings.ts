@@ -3,7 +3,7 @@ import { BadRequest } from "@tsed/exceptions";
 const TRANSCODE_HW_ACCEL = ["none", "nvenc", "qsv", "vaapi", "amf"] as const;
 const TRANSCODE_PRESETS = ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow"] as const;
 
-export const TRANSCODING_SETTING_KEYS = ["transcode_hw_accel", "transcode_preset", "transcode_crf", "transcode_threads", "transcode_max_bitrate_kbps", "transcode_max_concurrent"];
+export const TRANSCODING_SETTING_KEYS = ["transcode_hw_accel", "transcode_preset", "transcode_crf", "transcode_threads", "transcode_max_bitrate_kbps", "transcode_max_concurrent", "transcode_gpu_devices"];
 
 function integer(key: string, value: unknown, min: number, max: number): number {
 
@@ -40,6 +40,11 @@ export function validateTranscodingSetting(key: string, value: unknown): void {
 		case "transcode_max_concurrent":
 			if (value !== null) {
 				integer(key, value, 0, 100);
+			}
+			return;
+		case "transcode_gpu_devices":
+			if (value !== null && (!Array.isArray(value) || value.length > 64 || !value.every((entry) => typeof entry === "string" && entry.trim().length > 0))) {
+				throw new BadRequest(`The ${key} setting must be null or a list of GPU device identifiers.`);
 			}
 			return;
 	}
