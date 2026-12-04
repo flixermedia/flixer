@@ -19,7 +19,7 @@ import { RadioElevenLabsService, type CachedPhraseClip } from "./radioElevenLabs
 import { RadioSettingsService, type RadioConfig, type RadioDjPersona } from "./radioSettingsService.js";
 
 const execFileAsync = promisify(execFile);
-const STREAM_TOKEN_TTL_SECONDS = 12 * 60 * 60;
+const STREAM_TOKEN_TTL_SECONDS = 4 * 60 * 60;
 const DJ_AUDIO_TTL_MS = 10 * 60 * 1000;
 
 export interface StreamerNextTrack {
@@ -226,6 +226,7 @@ export class RadioBroadcastService {
 			mediaItemId: station.id,
 			mediaSourceId: station.id,
 			playSessionId: randomUUID(),
+			mediaLocator: `radio:${station.id}`,
 			iat: now,
 			exp: now + STREAM_TOKEN_TTL_SECONDS,
 			jti: randomUUID(),
