@@ -1,14 +1,15 @@
 import { Inject, Injectable } from "@tsed/di";
-import { NotFound } from "@tsed/exceptions";
+import { NotFound, ServiceUnavailable } from "@tsed/exceptions";
 import { $log } from "@tsed/logger";
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { createHmac, randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
-import { PassThrough } from "node:stream";
 import { promisify } from "node:util";
 import { DataSource } from "typeorm";
+import { appConfig } from "../../config/store/appConfig.js";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
 import { MediaItem } from "../../entities/mediaItem.entity.js";
 import { RadioStation } from "../../entities/radioStation.entity.js";
@@ -18,8 +19,42 @@ import { RadioElevenLabsService, type CachedPhraseClip } from "./radioElevenLabs
 import { RadioSettingsService, type RadioConfig, type RadioDjPersona } from "./radioSettingsService.js";
 
 const execFileAsync = promisify(execFile);
-const PCM_BYTES_PER_SEC = 44_100 * 2 * 2;
-const SILENCE_FILTER = "silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_duration=1.2:stop_threshold=-50dB";
+const STREAM_TOKEN_TTL_SECONDS = 12 * 60 * 60;
+const DJ_AUDIO_TTL_MS = 10 * 60 * 1000;
+
+export interface StreamerNextTrack {
+	id: string;
+	title: string;
+	rootId: string;
+	relativePath: string;
+	startOffsetSeconds: number;
+}
+
+export interface StreamerNextDjBreak {
+	audioUrl: string;
+	durationMs: number;
+	transcript: string;
+	generator: "llm" | "template";
+}
+
+export interface StreamerNextInstruction {
+	stop: boolean;
+	stationName: string;
+	stationTagline: string;
+	audioBitrateKbps: number;
+	crossfadeSeconds: number;
+	duckingVolume: number;
+	djVoiceVolume: number;
+	idleGraceSeconds: number;
+	pauseWhenIdle: boolean;
+	track: StreamerNextTrack | null;
+	djBreak: StreamerNextDjBreak | null;
+}
+
+export interface StreamerRadioEvent {
+	type: "track-started" | "dj-started" | "dj-ended" | "listeners" | "stopped";
+	listenerCount?: number;
+}
 
 export interface RadioNowPlaying {
 	stationId: string;
@@ -45,24 +80,26 @@ export interface RadioNowPlaying {
 interface PlayableRadioTrack {
 	dto: RadioTrackCandidateDto;
 	libraryId: string;
+	rootId: string;
 	relativePath: string;
 	filePath: string;
 	hasCover: boolean;
 }
 
+interface PendingTransition {
+	track: PlayableRadioTrack;
+	djTranscript: string | null;
+	djGenerator: "llm" | "template" | null;
+}
+
 interface StationRuntime {
 	stationId: string;
-	httpListeners: Set<PassThrough>;
 	running: boolean;
-	stopRequested: boolean;
-	skipRequested: boolean;
+	listenerCount: number;
 	forceDjBreak: boolean;
 	pendingSeekTailSeconds: number | null;
-	idleTimer: NodeJS.Timeout | null;
-	encoderProc: ChildProcess | null;
-	activeDecoder: ChildProcess | null;
-	loopPromise: Promise<void> | null;
 	currentTrack: PlayableRadioTrack | null;
+	pendingTransition: PendingTransition | null;
 	recentTracks: PlayableRadioTrack[];
 	activeGenre: string | null;
 	genreStartedAt: number;
@@ -78,17 +115,12 @@ interface StationRuntime {
 function createRuntime(stationId: string, name = "Flixer Radio", tagline = "Your AI-Curated Music Station"): StationRuntime {
 	return {
 		stationId,
-		httpListeners: new Set(),
 		running: false,
-		stopRequested: false,
-		skipRequested: false,
+		listenerCount: 0,
 		forceDjBreak: false,
 		pendingSeekTailSeconds: null,
-		idleTimer: null,
-		encoderProc: null,
-		activeDecoder: null,
-		loopPromise: null,
 		currentTrack: null,
+		pendingTransition: null,
 		recentTracks: [],
 		activeGenre: null,
 		genreStartedAt: 0,
@@ -102,6 +134,10 @@ function createRuntime(stationId: string, name = "Flixer Radio", tagline = "Your
 	};
 }
 
+function base64Url(input: string): string {
+	return Buffer.from(input, "utf8").toString("base64url");
+}
+
 /**
  * Multi-station Flixer Radio broadcast engine.
  * Each station has an independent runtime, single real-time MP3 encoder,
@@ -112,6 +148,7 @@ export class RadioBroadcastService {
 
 	private readonly events = new EventEmitter();
 	private readonly runtimes = new Map<string, StationRuntime>();
+	private readonly pendingDjAudio = new Map<string, { filePath: string; timer: NodeJS.Timeout }>();
 	private wsListenerCount = 0;
 
 	constructor(
@@ -156,37 +193,47 @@ export class RadioBroadcastService {
 				continue;
 			}
 			if (!station.pauseWhenIdle && !rt.running) {
-				await this.ensureStarted(station);
+				try {
+					await this.callStreamerRadioAdmin(station.id, "start");
+				} catch (error) {
+					$log.warn(
+						"Flixer Radio [%s] failed to auto-start on flixer-streamer: %s",
+						station.name,
+						error instanceof Error ? error.message : String(error),
+					);
+				}
 			}
 		}
 	}
 
-	async subscribeHttpStream(stationId: string): Promise<PassThrough> {
+	async getStreamerStreamUrl(stationId: string, userId: string): Promise<string> {
 		const station = await this.dataSource.getRepository(RadioStation).findOneBy({ id: stationId });
 		if (!station) throw new NotFound("Radio station not found.");
 
-		const rt = this.getOrCreateRuntime(station.id, station.name, station.description);
-		const stream = new PassThrough({ highWaterMark: 64 * 1024 });
-		rt.httpListeners.add(stream);
-		this.cancelIdleTimer(rt);
-
-		const cleanup = () => {
-			if (rt.httpListeners.delete(stream)) {
-				$log.info("Flixer Radio [%s] listener disconnected (active=%d).", station.name, rt.httpListeners.size);
-				this.emitState(rt);
-				void this.scheduleIdleShutdownIfEmpty(rt);
-			}
-		};
-		stream.once("close", cleanup);
-		stream.once("error", cleanup);
-
-		if (!rt.running) {
-			await this.ensureStarted(station);
-		} else {
-			this.emitState(rt);
+		const secret = Buffer.from(appConfig().get("appSecret") ?? "");
+		if (secret.length < 32) {
+			throw new ServiceUnavailable("APP_SECRET must be set to at least 32 bytes to issue radio stream tokens.");
 		}
-		$log.info("Flixer Radio [%s] listener connected (active=%d).", station.name, rt.httpListeners.size);
-		return stream;
+
+		await this.assertStreamerReachable();
+
+		const now = Math.floor(Date.now() / 1000);
+		const claims = {
+			iss: "flixer",
+			aud: "flixer-streamer",
+			sub: userId,
+			userId,
+			mediaItemId: station.id,
+			mediaSourceId: station.id,
+			playSessionId: randomUUID(),
+			iat: now,
+			exp: now + STREAM_TOKEN_TTL_SECONDS,
+			jti: randomUUID(),
+		};
+		const signingInput = `${base64Url(JSON.stringify({ alg: "HS256", typ: "JWT" }))}.${base64Url(JSON.stringify(claims))}`;
+		const signature = createHmac("sha256", secret).update(signingInput).digest("base64url");
+		const streamerPublicUrl = (appConfig().get("streamerPublicUrl") || "").replace(/\/+$/, "");
+		return `${streamerPublicUrl}/streamer/radio/${signingInput}.${signature}`;
 	}
 
 	getNowPlaying(stationId: string, fallbackName = "Flixer Radio", fallbackTagline = "Your AI-Curated Music Station"): RadioNowPlaying {
@@ -210,7 +257,7 @@ export class RadioBroadcastService {
 			stationName: rt.stationName,
 			stationTagline: rt.stationTagline,
 			isLive: rt.running,
-			listenerCount: rt.httpListeners.size,
+			listenerCount: rt.listenerCount,
 			djSpeaking: rt.djSpeaking,
 			djTranscript: rt.djTranscript,
 			djGenerator: rt.djGenerator,
@@ -236,8 +283,9 @@ export class RadioBroadcastService {
 	skipCurrentTrack(stationId: string): void {
 		const rt = this.runtimes.get(stationId);
 		if (!rt || !rt.running) return;
-		rt.skipRequested = true;
-		rt.activeDecoder?.kill("SIGTERM");
+		void this.callStreamerRadioAdmin(stationId, "skip").catch((error) => {
+			$log.warn("Flixer Radio [%s] skip failed: %s", rt.stationName, error instanceof Error ? error.message : String(error));
+		});
 	}
 
 	triggerDjBreak(stationId: string): void {
@@ -254,37 +302,35 @@ export class RadioBroadcastService {
 		if (!rt || !rt.running || !rt.currentTrack) return;
 		rt.forceDjBreak = true;
 		rt.pendingSeekTailSeconds = Math.max(3, secondsBeforeEnd);
-		this.skipCurrentTrack(stationId);
+		void this.callStreamerRadioAdmin(stationId, "seek-tail").catch((error) => {
+			$log.warn("Flixer Radio [%s] seek-tail failed: %s", rt.stationName, error instanceof Error ? error.message : String(error));
+		});
 	}
 
 	async startNow(stationId: string): Promise<void> {
 		const station = await this.dataSource.getRepository(RadioStation).findOneBy({ id: stationId });
 		if (!station) throw new NotFound("Radio station not found.");
-		await this.ensureStarted(station);
+		this.getOrCreateRuntime(station.id, station.name, station.description);
+		await this.callStreamerRadioAdmin(station.id, "start");
 	}
 
 	stopNow(stationId: string): void {
 		const rt = this.runtimes.get(stationId);
-		if (!rt) return;
-		this.cancelIdleTimer(rt);
-		rt.stopRequested = true;
-		rt.running = false;
-		rt.activeDecoder?.kill("SIGTERM");
-		rt.activeDecoder = null;
-		rt.encoderProc?.stdin?.end();
-		rt.encoderProc?.kill("SIGTERM");
-		rt.encoderProc = null;
-		for (const listener of rt.httpListeners) {
-			listener.end();
+		if (rt) {
+			rt.running = false;
+			rt.listenerCount = 0;
+			rt.currentTrack = null;
+			rt.pendingTransition = null;
+			rt.activeGenre = null;
+			rt.genreStartedAt = 0;
+			rt.djSpeaking = false;
+			rt.djTranscript = null;
+			rt.trackStartedAt = null;
+			this.emitState(rt);
 		}
-		rt.httpListeners.clear();
-		rt.currentTrack = null;
-		rt.activeGenre = null;
-		rt.genreStartedAt = 0;
-		rt.djSpeaking = false;
-		rt.djTranscript = null;
-		rt.trackStartedAt = null;
-		this.emitState(rt);
+		void this.callStreamerRadioAdmin(stationId, "stop").catch((error) => {
+			$log.warn("Flixer Radio [%s] stop failed: %s", rt?.stationName ?? stationId, error instanceof Error ? error.message : String(error));
+		});
 	}
 
 	stopAll(): void {
@@ -293,83 +339,234 @@ export class RadioBroadcastService {
 		}
 	}
 
-	private cancelIdleTimer(rt: StationRuntime): void {
-		if (rt.idleTimer) {
-			clearTimeout(rt.idleTimer);
-			rt.idleTimer = null;
+	async nextForStreamer(stationId: string, listenerCount: number, seekTail = false): Promise<StreamerNextInstruction> {
+		const [station, globalConfig] = await Promise.all([
+			this.dataSource.getRepository(RadioStation).findOneBy({ id: stationId }),
+			this.settings.getConfig(),
+		]);
+		if (!station || !station.enabled || (station.pauseWhenIdle && listenerCount === 0)) {
+			const rt = this.runtimes.get(stationId);
+			if (rt) {
+				rt.pendingTransition = null;
+			}
+			return {
+				stop: true,
+				stationName: station?.name ?? "Flixer Radio",
+				stationTagline: station?.description ?? "",
+				audioBitrateKbps: station?.audioBitrateKbps ?? globalConfig.audioBitrateKbps,
+				crossfadeSeconds: station?.crossfadeSeconds ?? globalConfig.crossfadeSeconds,
+				duckingVolume: globalConfig.duckingVolume,
+				djVoiceVolume: globalConfig.djVoiceVolume,
+				idleGraceSeconds: station?.idleGraceSeconds ?? globalConfig.idleGraceSeconds,
+				pauseWhenIdle: station?.pauseWhenIdle ?? true,
+				track: null,
+				djBreak: null,
+			};
+		}
+
+		const rt = this.getOrCreateRuntime(station.id, station.name, station.description);
+		rt.listenerCount = listenerCount;
+		const config = this.mergeStationConfig(globalConfig, station);
+		const pool = await this.loadEligibleTracks(config, station.genres, station.artists);
+		if (pool.length === 0) {
+			$log.warn("Flixer Radio [%s] found no eligible music tracks; stopping.", rt.stationName);
+			return {
+				stop: true,
+				stationName: station.name,
+				stationTagline: station.description,
+				audioBitrateKbps: config.audioBitrateKbps,
+				crossfadeSeconds: config.crossfadeSeconds,
+				duckingVolume: config.duckingVolume,
+				djVoiceVolume: config.djVoiceVolume,
+				idleGraceSeconds: config.idleGraceSeconds,
+				pauseWhenIdle: station.pauseWhenIdle,
+				track: null,
+				djBreak: null,
+			};
+		}
+
+		let nextTrack: PlayableRadioTrack;
+		let startOffsetSeconds = 0;
+		let djBreak: { filePath: string; durationMs: number; transcript: string; generator: "llm" | "template" } | null = null;
+
+		if (seekTail && rt.currentTrack) {
+			nextTrack = rt.currentTrack;
+			const tailSec = rt.pendingSeekTailSeconds ?? 20;
+			rt.pendingSeekTailSeconds = null;
+			const dur = await this.resolveTrackDurationSeconds(nextTrack);
+			startOffsetSeconds = dur && dur > tailSec ? Math.max(0, dur - tailSec) : 0;
+			rt.pendingTransition = {
+				track: nextTrack,
+				djTranscript: rt.djTranscript,
+				djGenerator: rt.djGenerator,
+			};
+		} else {
+			const anchorTrack = rt.pendingTransition?.track ?? rt.currentTrack;
+			const lastTranscript = rt.pendingTransition?.djTranscript ?? rt.djTranscript;
+			const prepared = await this.prepareNextTransition(rt, config, pool, anchorTrack, lastTranscript);
+			nextTrack = prepared.track;
+			djBreak = prepared.djBreak;
+			rt.pendingTransition = {
+				track: nextTrack,
+				djTranscript: djBreak?.transcript ?? null,
+				djGenerator: djBreak?.generator ?? null,
+			};
+		}
+
+		let djInstruction: StreamerNextDjBreak | null = null;
+		if (djBreak) {
+			const audioId = this.registerPendingDjAudio(djBreak.filePath);
+			djInstruction = {
+				audioUrl: `/api/streamer/radio/dj-audio/${audioId}`,
+				durationMs: djBreak.durationMs,
+				transcript: djBreak.transcript,
+				generator: djBreak.generator,
+			};
+		}
+
+		return {
+			stop: false,
+			stationName: station.name,
+			stationTagline: station.description,
+			audioBitrateKbps: config.audioBitrateKbps,
+			crossfadeSeconds: config.crossfadeSeconds,
+			duckingVolume: config.duckingVolume,
+			djVoiceVolume: config.djVoiceVolume,
+			idleGraceSeconds: config.idleGraceSeconds,
+			pauseWhenIdle: station.pauseWhenIdle,
+			track: {
+				id: nextTrack.dto.id,
+				title: nextTrack.dto.title,
+				rootId: nextTrack.rootId,
+				relativePath: nextTrack.relativePath,
+				startOffsetSeconds,
+			},
+			djBreak: djInstruction,
+		};
+	}
+
+	async takeDjAudio(audioId: string): Promise<Buffer> {
+		const entry = this.pendingDjAudio.get(audioId);
+		if (!entry) {
+			throw new NotFound("DJ audio not found.");
+		}
+		this.pendingDjAudio.delete(audioId);
+		clearTimeout(entry.timer);
+		try {
+			return await readFile(entry.filePath);
+		} finally {
+			await unlink(entry.filePath).catch(() => undefined);
 		}
 	}
 
-	private async scheduleIdleShutdownIfEmpty(rt: StationRuntime): Promise<void> {
-		if (rt.httpListeners.size > 0 || !rt.running) return;
-		const station = await this.dataSource.getRepository(RadioStation).findOneBy({ id: rt.stationId }).catch(() => null);
-		if (station && !station.pauseWhenIdle) return;
+	async handleStreamerEvent(stationId: string, event: StreamerRadioEvent): Promise<void> {
+		const station = await this.dataSource.getRepository(RadioStation).findOneBy({ id: stationId }).catch(() => null);
+		const rt = this.getOrCreateRuntime(stationId, station?.name, station?.description);
+		if (typeof event.listenerCount === "number" && event.listenerCount >= 0) {
+			rt.listenerCount = event.listenerCount;
+		}
 
-		this.cancelIdleTimer(rt);
-		const graceMs = (station?.idleGraceSeconds ?? 10) * 1000;
-		rt.idleTimer = setTimeout(() => {
-			if (rt.httpListeners.size === 0 && rt.running) {
-				$log.info("Flixer Radio [%s] has 0 listeners after idle grace period; stopping.", rt.stationName);
-				this.stopNow(rt.stationId);
+		switch (event.type) {
+			case "track-started": {
+				if (rt.pendingTransition) {
+					if (rt.currentTrack && rt.currentTrack.dto.id !== rt.pendingTransition.track.dto.id) {
+						rt.recentTracks = [...rt.recentTracks.slice(-14), rt.currentTrack];
+					}
+					rt.currentTrack = rt.pendingTransition.track;
+					rt.djTranscript = rt.pendingTransition.djTranscript;
+					rt.djGenerator = rt.pendingTransition.djGenerator;
+					rt.pendingTransition = null;
+				}
+				rt.running = true;
+				rt.trackStartedAt = new Date().toISOString();
+				rt.djSpeaking = false;
+				break;
 			}
-		}, graceMs);
+			case "dj-started": {
+				rt.running = true;
+				rt.djSpeaking = true;
+				break;
+			}
+			case "dj-ended": {
+				rt.djSpeaking = false;
+				break;
+			}
+			case "listeners": {
+				break;
+			}
+			case "stopped": {
+				rt.running = false;
+				rt.listenerCount = 0;
+				rt.currentTrack = null;
+				rt.pendingTransition = null;
+				rt.activeGenre = null;
+				rt.genreStartedAt = 0;
+				rt.djSpeaking = false;
+				rt.djTranscript = null;
+				rt.trackStartedAt = null;
+				break;
+			}
+		}
+
+		this.emitState(rt);
 	}
 
-	private async ensureStarted(station: RadioStation): Promise<void> {
-		const rt = this.getOrCreateRuntime(station.id, station.name, station.description);
-		if (rt.running) return;
-		rt.stopRequested = false;
-		rt.running = true;
-		rt.loopPromise = this.runBroadcastLoop(rt)
-			.catch((error) => {
-				$log.error("Flixer Radio [%s] loop error: %s", rt.stationName, error instanceof Error ? error.stack || error.message : String(error));
-				this.stopNow(rt.stationId);
-			})
-			.finally(() => {
-				rt.running = false;
-				rt.loopPromise = null;
-				this.emitState(rt);
+	private registerPendingDjAudio(filePath: string): string {
+		const audioId = randomUUID();
+		const timer = setTimeout(() => {
+			this.pendingDjAudio.delete(audioId);
+			void unlink(filePath).catch(() => undefined);
+		}, DJ_AUDIO_TTL_MS);
+		timer.unref?.();
+		this.pendingDjAudio.set(audioId, { filePath, timer });
+		return audioId;
+	}
+
+	private async assertStreamerReachable(): Promise<void> {
+		const baseUrl = (appConfig().get("streamerInternalUrl") || "http://localhost:8091").replace(/\/+$/, "");
+		try {
+			const response = await fetch(`${baseUrl}/streamer/healthz`, {
+				method: "GET",
+				signal: AbortSignal.timeout(2000),
 			});
+			if (!response.ok) {
+				throw new ServiceUnavailable(`flixer-streamer health check returned ${response.status}.`);
+			}
+		} catch (error) {
+			if (error instanceof ServiceUnavailable) throw error;
+			throw new ServiceUnavailable("flixer-streamer is unavailable for radio streaming.");
+		}
+	}
+
+	private async callStreamerRadioAdmin(stationId: string, action: "start" | "skip" | "seek-tail" | "stop"): Promise<void> {
+		const baseUrl = (appConfig().get("streamerInternalUrl") || "http://localhost:8091").replace(/\/+$/, "");
+		let response: Response;
+		try {
+			response = await fetch(`${baseUrl}/streamer/admin/radio/stations/${encodeURIComponent(stationId)}/${action}`, {
+				method: "POST",
+				headers: {
+					authorization: `Bearer ${this.adminKey()}`,
+				},
+				signal: AbortSignal.timeout(5000),
+			});
+		} catch {
+			throw new ServiceUnavailable("flixer-streamer is unavailable for radio streaming.");
+		}
+		if (!response.ok) {
+			throw new ServiceUnavailable(`flixer-streamer returned ${response.status} for radio ${action}.`);
+		}
+	}
+
+	private adminKey(): string {
+		const secret = appConfig().get("appSecret") ?? "";
+		if (Buffer.byteLength(secret) < 32) {
+			throw new ServiceUnavailable("APP_SECRET must be set to at least 32 bytes to manage radio streams.");
+		}
+		return createHmac("sha256", secret).update("flixer-streamer:admin:v1").digest("hex");
 	}
 
 	private emitState(rt: StationRuntime): void {
 		this.events.emit("state", this.getNowPlaying(rt.stationId));
-	}
-
-	private ensureEncoder(rt: StationRuntime, bitrateKbps: number): ChildProcess {
-		if (rt.encoderProc && !rt.encoderProc.killed) {
-			return rt.encoderProc;
-		}
-		const proc = spawn(
-			"ffmpeg",
-			["-re", "-f", "s16le", "-ar", "44100", "-ac", "2", "-i", "pipe:0", "-f", "mp3", "-ar", "44100", "-ac", "2", "-b:a", `${bitrateKbps}k`, "pipe:1"],
-			{ stdio: ["pipe", "pipe", "pipe"] },
-		);
-		rt.encoderProc = proc;
-		proc.stdout?.on("data", (chunk: Buffer) => {
-			for (const listener of rt.httpListeners) {
-				if (listener.destroyed || listener.writableLength > 512 * 1024) {
-					if (!listener.destroyed) listener.destroy();
-					continue;
-				}
-				listener.write(chunk);
-			}
-		});
-		proc.on("exit", () => {
-			if (rt.encoderProc === proc) rt.encoderProc = null;
-		});
-		return proc;
-	}
-
-	private writePcmWithBackpressure(rt: StationRuntime, encoder: ChildProcess, chunk: Buffer, sourceStdout: NodeJS.ReadableStream): void {
-		if (!encoder.stdin || encoder.stdin.destroyed || rt.stopRequested) return;
-		const ok = encoder.stdin.write(chunk);
-		if (!ok) {
-			sourceStdout.pause();
-			encoder.stdin.once("drain", () => {
-				if (!rt.stopRequested) sourceStdout.resume();
-			});
-		}
 	}
 
 	private mergeStationConfig(globalConfig: RadioConfig, station: RadioStation): RadioConfig {
@@ -393,124 +590,6 @@ export class RadioBroadcastService {
 			genreRotationMinutes: station.genreRotationMinutes,
 			crossfadeSeconds: station.crossfadeSeconds,
 		};
-	}
-
-	private async runBroadcastLoop(rt: StationRuntime): Promise<void> {
-		$log.info("Flixer Radio [%s] broadcast started.", rt.stationName);
-		let prevTailPcm: Buffer | null = null;
-		let preloaded: Promise<{
-			track: PlayableRadioTrack;
-			djBreak: { filePath: string; durationMs: number; transcript: string; generator: "llm" | "template" } | null;
-		}> | null = null;
-
-		while (!rt.stopRequested) {
-			const [station, globalConfig] = await Promise.all([
-				this.dataSource.getRepository(RadioStation).findOneBy({ id: rt.stationId }),
-				this.settings.getConfig(),
-			]);
-			if (!station || !station.enabled || (station.pauseWhenIdle && rt.httpListeners.size === 0)) {
-				if (preloaded) {
-					const unused = await preloaded.catch(() => null);
-					if (unused?.djBreak) await unlink(unused.djBreak.filePath).catch(() => undefined);
-					preloaded = null;
-				}
-				this.stopNow(rt.stationId);
-				break;
-			}
-
-			rt.stationName = station.name;
-			rt.stationTagline = station.description;
-			const config = this.mergeStationConfig(globalConfig, station);
-			const pool = await this.loadEligibleTracks(config, station.genres, station.artists);
-			if (pool.length === 0) {
-				$log.warn("Flixer Radio [%s] found no eligible music tracks; stopping.", rt.stationName);
-				this.stopNow(rt.stationId);
-				break;
-			}
-
-			const encoder = this.ensureEncoder(rt, config.audioBitrateKbps);
-			const seekTail = rt.pendingSeekTailSeconds;
-			rt.pendingSeekTailSeconds = null;
-
-			let nextTrack: PlayableRadioTrack;
-			let startOffsetSeconds = 0;
-			let djBreak: { filePath: string; durationMs: number; transcript: string; generator: "llm" | "template" } | null = null;
-
-			if (seekTail !== null && rt.currentTrack) {
-				if (preloaded) {
-					const unused = await preloaded.catch(() => null);
-					if (unused?.djBreak) await unlink(unused.djBreak.filePath).catch(() => undefined);
-					preloaded = null;
-				}
-				nextTrack = rt.currentTrack;
-				const dur = await this.resolveTrackDurationSeconds(nextTrack);
-				startOffsetSeconds = dur && dur > seekTail ? Math.max(0, dur - seekTail) : 0;
-				prevTailPcm = null;
-			} else if (preloaded) {
-				const ready = await preloaded;
-				preloaded = null;
-				nextTrack = ready.track;
-				djBreak = ready.djBreak;
-			} else {
-				const prepared = await this.prepareNextTransition(rt, config, pool, rt.currentTrack, rt.djTranscript);
-				nextTrack = prepared.track;
-				djBreak = prepared.djBreak;
-			}
-
-			const djBreakPath = djBreak?.filePath ?? null;
-			const djDurationMs = djBreak?.durationMs ?? 0;
-			const djTranscript = djBreak?.transcript ?? null;
-			const djGenerator = djBreak?.generator ?? null;
-
-			if (rt.currentTrack && rt.currentTrack.dto.id !== nextTrack.dto.id) {
-				rt.recentTracks = [...rt.recentTracks.slice(-14), rt.currentTrack];
-			}
-			rt.currentTrack = nextTrack;
-			rt.trackStartedAt = new Date().toISOString();
-			rt.djSpeaking = Boolean(djBreakPath);
-			rt.djTranscript = djTranscript;
-			rt.djGenerator = djGenerator;
-			this.emitState(rt);
-
-			if (seekTail === null) {
-				preloaded = this.prepareNextTransition(rt, config, pool, nextTrack, djTranscript);
-			}
-
-			let djDoneTimer: NodeJS.Timeout | null = null;
-			if (djBreakPath && djDurationMs > 0) {
-				djDoneTimer = setTimeout(() => {
-					rt.djSpeaking = false;
-					this.emitState(rt);
-				}, djDurationMs + 2000);
-			}
-
-			rt.skipRequested = false;
-			try {
-				prevTailPcm = await this.streamSinglePassTrack(
-					rt,
-					encoder,
-					nextTrack.filePath,
-					prevTailPcm,
-					djBreakPath,
-					djDurationMs,
-					config,
-					startOffsetSeconds,
-				);
-			} catch (error) {
-				if (!rt.stopRequested && !rt.skipRequested) {
-					$log.warn("Flixer Radio [%s] decoder error on %s: %s", rt.stationName, nextTrack.dto.title, error instanceof Error ? error.message : String(error));
-				}
-				prevTailPcm = null;
-			} finally {
-				if (djDoneTimer) clearTimeout(djDoneTimer);
-				if (djBreakPath) await unlink(djBreakPath).catch(() => undefined);
-			}
-		}
-
-		if (preloaded) {
-			const unused = await preloaded.catch(() => null);
-			if (unused?.djBreak) await unlink(unused.djBreak.filePath).catch(() => undefined);
-		}
 	}
 
 	private async prepareNextTransition(
@@ -543,113 +622,6 @@ export class RadioBroadcastService {
 			rt.tracksSinceDj += 1;
 		}
 		return { track, djBreak };
-	}
-
-	private async streamSinglePassTrack(
-		rt: StationRuntime,
-		encoder: ChildProcess,
-		trackPath: string,
-		prevTailPcm: Buffer | null,
-		djBreakPath: string | null,
-		djDurationMs: number,
-		config: RadioConfig,
-		startOffsetSeconds: number,
-	): Promise<Buffer | null> {
-		const fadeSec = config.crossfadeSeconds;
-		const fadeBytes = Math.max(0, Math.round(fadeSec * PCM_BYTES_PER_SEC) - (Math.round(fadeSec * PCM_BYTES_PER_SEC) % 4));
-		const djSec = djBreakPath && djDurationMs > 0 ? djDurationMs / 1000 : 0;
-		const hasTail = Boolean(startOffsetSeconds <= 0 && prevTailPcm && prevTailPcm.length >= PCM_BYTES_PER_SEC && fadeSec > 0);
-
-		const args: string[] = [];
-		let tailFile: string | null = null;
-
-		try {
-			if (hasTail && prevTailPcm) {
-				const dir = join(tmpdir(), "flixer-radio");
-				await mkdir(dir, { recursive: true });
-				tailFile = join(dir, `tail-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.pcm`);
-				await writeFile(tailFile, prevTailPcm);
-				args.push("-f", "s16le", "-ar", "44100", "-ac", "2", "-i", tailFile);
-			}
-			if (startOffsetSeconds > 0) args.push("-ss", startOffsetSeconds.toFixed(2));
-			args.push("-i", trackPath);
-			if (djBreakPath && djSec > 0) args.push("-i", djBreakPath);
-
-			const filters: string[] = [];
-			const nextInputIdx = hasTail ? 1 : 0;
-			filters.push(`[${nextInputIdx}:a]${SILENCE_FILTER},aformat=sample_rates=44100:channel_layouts=stereo[next_clean]`);
-
-			let musicLabel = "[next_clean]";
-			if (hasTail) {
-				const actualFade = Math.min(fadeSec, (prevTailPcm!.length / PCM_BYTES_PER_SEC) * 0.9);
-				filters.push(`[0:a][next_clean]acrossfade=d=${actualFade.toFixed(2)}:c1=qsin:c2=qsin[xfaded]`);
-				musicLabel = "[xfaded]";
-			}
-
-			let outLabel = musicLabel;
-			if (djBreakPath && djSec > 0) {
-				const djIdx = hasTail ? 2 : 1;
-				const rampDown = 1.6;
-				const djDelaySec = 1.9;
-				const djDelayMs = Math.round(djDelaySec * 1000);
-				const holdEnd = (djDelaySec + djSec + 0.15).toFixed(2);
-				const rampUpEnd = (djDelaySec + djSec + 0.15 + 2.0).toFixed(2);
-				const d = config.duckingVolume.toFixed(2);
-				const djVol = config.djVoiceVolume.toFixed(2);
-				const volExpr = `if(lt(t,${rampDown}),1-(1-${d})*(t/${rampDown}),if(lt(t,${holdEnd}),${d},if(lt(t,${rampUpEnd}),${d}+(1-${d})*((t-${holdEnd})/2.0),1)))`;
-				filters.push(`${musicLabel}volume='${volExpr}':eval=frame[ducked]`);
-				filters.push(`[${djIdx}:a]aformat=sample_rates=44100:channel_layouts=stereo,volume=${djVol},adelay=${djDelayMs}|${djDelayMs}[dj]`);
-				filters.push(`[ducked][dj]amix=inputs=2:duration=first:dropout_transition=2:normalize=0[mixed]`);
-				outLabel = "[mixed]";
-			}
-
-			args.push("-filter_complex", filters.join(";"), "-map", outLabel, "-vn", "-f", "s16le", "-ar", "44100", "-ac", "2", "pipe:1");
-			return await this.decodeWithTailHold(rt, encoder, args, fadeBytes);
-		} finally {
-			if (tailFile) await unlink(tailFile).catch(() => undefined);
-		}
-	}
-
-	private decodeWithTailHold(rt: StationRuntime, encoder: ChildProcess, args: string[], fadeBytes: number): Promise<Buffer | null> {
-		return new Promise((resolvePromise, rejectPromise) => {
-			const proc = spawn("ffmpeg", args, { stdio: ["ignore", "pipe", "pipe"] });
-			rt.activeDecoder = proc;
-
-			let tail = Buffer.alloc(0);
-			proc.stdout.on("data", (chunk: Buffer) => {
-				if (fadeBytes <= 0) {
-					this.writePcmWithBackpressure(rt, encoder, chunk, proc.stdout);
-					return;
-				}
-				const combined = tail.length > 0 ? Buffer.concat([tail, chunk]) : chunk;
-				if (combined.length > fadeBytes) {
-					const emitLen = combined.length - fadeBytes;
-					const alignedEmitLen = emitLen - (emitLen % 4);
-					if (alignedEmitLen > 0) {
-						this.writePcmWithBackpressure(rt, encoder, combined.subarray(0, alignedEmitLen), proc.stdout);
-						tail = Buffer.from(combined.subarray(alignedEmitLen));
-					} else {
-						tail = combined;
-					}
-				} else {
-					tail = combined;
-				}
-			});
-
-			let stderr = "";
-			proc.stderr.on("data", (chunk: Buffer) => {
-				stderr = (stderr + chunk.toString()).slice(-800);
-			});
-			proc.on("error", (err) => {
-				if (rt.activeDecoder === proc) rt.activeDecoder = null;
-				rejectPromise(err);
-			});
-			proc.on("exit", (code) => {
-				if (rt.activeDecoder === proc) rt.activeDecoder = null;
-				if (code === 0 || rt.stopRequested || rt.skipRequested) resolvePromise(tail.length > 0 ? tail : null);
-				else rejectPromise(new Error(`ffmpeg exited ${code}: ${stderr.trim()}`));
-			});
-		});
 	}
 
 	private async resolveTrackDurationSeconds(track: PlayableRadioTrack): Promise<number | null> {
@@ -720,6 +692,7 @@ export class RadioBroadcastService {
 				tracks.push({
 					dto: { id: row.id, title: row.title, artist, album, year: row.year ?? null, genres, lufs, duration_seconds: durationSeconds },
 					libraryId: row.libraryId,
+					rootId: row.rootId,
 					relativePath: row.relativePath,
 					filePath: abs,
 					hasCover: Boolean(row.images && Object.keys(row.images).length > 0),

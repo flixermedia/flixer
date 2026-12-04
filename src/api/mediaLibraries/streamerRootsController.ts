@@ -1,6 +1,7 @@
 import { Controller, Inject } from "@tsed/di";
 import { BadRequest, Unauthorized } from "@tsed/exceptions";
-import { HeaderParams, RawBodyParams } from "@tsed/platform-params";
+import type { PlatformContext } from "@tsed/platform-http";
+import { BodyParams, Context, HeaderParams, PathParams, RawBodyParams } from "@tsed/platform-params";
 import { Get, Post } from "@tsed/schema";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -13,10 +14,12 @@ import { dataPath } from "../../config/dataPath.js";
 import { TRAILER_ROOT_ID } from "../media/trailerCacheService.js";
 import { AD_ROOT_ID } from "../advertisements/advertisementService.js";
 import { PluginStreamerService, type StreamerHook } from "../plugins/pluginStreamerService.js";
+import { RadioBroadcastService, type StreamerRadioEvent } from "../radio/radioBroadcastService.js";
 
 export const STREAMER_ROOTS_CONTEXT = "flixer-streamer:media-roots:v1";
 const STREAMER_TRANSCODING_CONTEXT = "flixer-streamer:transcoding:v1";
 const STREAMER_PLUGINS_CONTEXT = "flixer-streamer:plugins:v1";
+const STREAMER_RADIO_CONTEXT = "flixer-streamer:radio:v1";
 export const STREAMER_HOOK_CONTEXT = "flixer-streamer:plugin-hooks:v1";
 const MAX_CLOCK_SKEW_SECONDS = 5 * 60;
 
@@ -31,6 +34,7 @@ export class StreamerRootsController {
 		private readonly roots: MediaRootsService,
 		@Inject(DefaultDataSource) private readonly dataSource: DataSource,
 		private readonly plugins: PluginStreamerService,
+		private readonly radio: RadioBroadcastService,
 	) {}
 
 	@Get("/media-roots")
@@ -98,6 +102,44 @@ export class StreamerRootsController {
 			maxConcurrent: typeof maxConcurrent === "number" ? maxConcurrent : null,
 			gpuDevices: Array.isArray(gpuDevices) ? gpuDevices.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0) : null,
 		};
+	}
+
+	@Post("/radio/stations/:id/next")
+	async nextRadioTrack(
+		@PathParams("id") id: string,
+		@BodyParams() body: { listenerCount?: number; seekTail?: boolean },
+		@HeaderParams("x-streamer-timestamp") timestamp?: string,
+		@HeaderParams("x-streamer-signature") signature?: string,
+	) {
+		this.verify(STREAMER_RADIO_CONTEXT, timestamp, signature);
+		const listenerCount = typeof body?.listenerCount === "number" && body.listenerCount >= 0 ? body.listenerCount : 0;
+		return this.radio.nextForStreamer(id, listenerCount, Boolean(body?.seekTail));
+	}
+
+	@Get("/radio/dj-audio/:audioId")
+	async getRadioDjAudio(
+		@PathParams("audioId") audioId: string,
+		@Context() ctx: PlatformContext,
+		@HeaderParams("x-streamer-timestamp") timestamp?: string,
+		@HeaderParams("x-streamer-signature") signature?: string,
+	) {
+		this.verify(STREAMER_RADIO_CONTEXT, timestamp, signature);
+		const audio = await this.radio.takeDjAudio(audioId);
+		ctx.response.setHeader("Content-Type", "audio/mpeg");
+		ctx.response.setHeader("Cache-Control", "no-store");
+		return audio;
+	}
+
+	@Post("/radio/stations/:id/event")
+	async receiveRadioEvent(
+		@PathParams("id") id: string,
+		@BodyParams() body: StreamerRadioEvent,
+		@HeaderParams("x-streamer-timestamp") timestamp?: string,
+		@HeaderParams("x-streamer-signature") signature?: string,
+	) {
+		this.verify(STREAMER_RADIO_CONTEXT, timestamp, signature);
+		await this.radio.handleStreamerEvent(id, body ?? { type: "listeners", listenerCount: 0 });
+		return { ok: true };
 	}
 
 	private verify(context: string, timestamp?: string, signature?: string): void {

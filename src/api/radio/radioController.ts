@@ -27,20 +27,23 @@ function signRadioStreamToken(userId: string): string {
 	return `${payload}.${sig}`;
 }
 
-function verifyRadioStreamToken(token: string): boolean {
+function verifyRadioStreamToken(token: string): string | null {
 	const parts = token.split(".");
-	if (parts.length !== 2) return false;
+	if (parts.length !== 2) return null;
 	const [payload, sig] = parts;
 	const secret = appConfig().get("appSecret") || "flixer-radio-fallback";
 	const expected = createHmac("sha256", secret).update(payload).digest("base64url");
 	const a = Buffer.from(sig);
 	const b = Buffer.from(expected);
-	if (a.length !== b.length || !timingSafeEqual(a, b)) return false;
+	if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
 	try {
-		const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { e?: number };
-		return typeof decoded.e === "number" && decoded.e > Date.now();
+		const decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { u?: string; e?: number };
+		if (typeof decoded.e === "number" && decoded.e > Date.now() && typeof decoded.u === "string" && decoded.u) {
+			return decoded.u;
+		}
+		return null;
 	} catch {
-		return false;
+		return null;
 	}
 }
 
@@ -104,13 +107,15 @@ export class RadioController {
 		@QueryParams("token") token?: string,
 		@HeaderParams("authorization") authorization?: string,
 	) {
-		await this.verifyStreamAuth(token, authorization);
+		const userId = await this.verifyStreamAuth(token, authorization);
 		if (!AuthService.isUuid(id)) throw new NotFound("Station not found.");
 		const station = await this.dataSource.getRepository(RadioStation).findOneBy({ id: id.toLowerCase() });
 		if (!station || !station.enabled) {
 			throw new ServiceUnavailable("This radio station is currently disabled.");
 		}
-		return this.pipeStationStream(station.id, ctx);
+		const streamUrl = await this.broadcast.getStreamerStreamUrl(station.id, userId);
+		ctx.response.setHeader("Cache-Control", "no-store");
+		ctx.response.redirect(302, streamUrl);
 	}
 
 	@Get("/tracks/:trackId/lyrics")
@@ -182,7 +187,7 @@ export class RadioController {
 		@QueryParams("token") token?: string,
 		@HeaderParams("authorization") authorization?: string,
 	) {
-		await this.verifyStreamAuth(token, authorization);
+		const userId = await this.verifyStreamAuth(token, authorization);
 		const station = await this.dataSource.getRepository(RadioStation).findOne({
 			where: { enabled: true },
 			order: { createdAt: "ASC" },
@@ -190,37 +195,20 @@ export class RadioController {
 		if (!station) {
 			throw new ServiceUnavailable("Flixer Radio is currently disabled.");
 		}
-		return this.pipeStationStream(station.id, ctx);
+		const streamUrl = await this.broadcast.getStreamerStreamUrl(station.id, userId);
+		ctx.response.setHeader("Cache-Control", "no-store");
+		ctx.response.redirect(302, streamUrl);
 	}
 
-	private async verifyStreamAuth(token?: string, authorization?: string): Promise<void> {
-		let authorized = false;
-		if (token && verifyRadioStreamToken(token)) {
-			authorized = true;
-		} else if (authorization) {
-			await this.auth.getAuthenticatedUser(authorization);
-			authorized = true;
+	private async verifyStreamAuth(token?: string, authorization?: string): Promise<string> {
+		if (token) {
+			const userId = verifyRadioStreamToken(token);
+			if (userId) return userId;
 		}
-		if (!authorized) {
-			throw new Unauthorized("Valid radio stream token or Bearer authorization is required.");
+		if (authorization) {
+			const user = await this.auth.getAuthenticatedUser(authorization);
+			return user.id;
 		}
-	}
-
-	private async pipeStationStream(stationId: string, ctx: PlatformContext) {
-		const audioStream = await this.broadcast.subscribeHttpStream(stationId);
-		const cleanup = () => {
-			if (!audioStream.destroyed) audioStream.destroy();
-		};
-		ctx.request.req?.once?.("close", cleanup);
-		ctx.request.req?.once?.("aborted", cleanup);
-		ctx.response.res?.once?.("close", cleanup);
-		const rawReq = ctx.getRequest<{ raw?: { once?: (event: string, listener: () => void) => void } }>();
-		rawReq?.raw?.once?.("close", cleanup);
-
-		ctx.response.setHeader("Content-Type", "audio/mpeg");
-		ctx.response.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
-		ctx.response.setHeader("Pragma", "no-cache");
-		ctx.response.setHeader("X-Accel-Buffering", "no");
-		return audioStream;
+		throw new Unauthorized("Valid radio stream token or Bearer authorization is required.");
 	}
 }
