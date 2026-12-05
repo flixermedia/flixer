@@ -11,7 +11,8 @@ export const INDEXER_LANGUAGE_KEY = "indexer_language";
 export const INDEXER_PROVIDERS_KEY = "indexer_providers";
 export const INDEXER_CONCURRENCY_KEY = "indexer_concurrency";
 const INDEXER_SUBTITLES_KEY = "indexer_subtitles";
-export const INDEXER_SETTING_KEYS = [INDEXER_LANGUAGE_KEY, INDEXER_PROVIDERS_KEY, INDEXER_CONCURRENCY_KEY, INDEXER_SUBTITLES_KEY];
+const INDEXER_TRICKPLAY_KEY = "indexer_trickplay";
+export const INDEXER_SETTING_KEYS = [INDEXER_LANGUAGE_KEY, INDEXER_PROVIDERS_KEY, INDEXER_CONCURRENCY_KEY, INDEXER_SUBTITLES_KEY, INDEXER_TRICKPLAY_KEY];
 
 /** Providers that need an API key (or client name) and the ones that work without one. */
 const KEYED_PROVIDERS = ["tmdb", "tvdb", "omdb", "fanart", "audiodb", "discogs", "anidb"];
@@ -39,15 +40,45 @@ export interface IndexerSubtitleSetting {
 	autoFetch: boolean;
 }
 
+export type TrickplayHardwareMode = "auto" | "cpu" | "gpu";
+
+export interface IndexerTrickplaySetting {
+	enabled: boolean;
+	intervalSeconds: number;
+	width: number;
+	columns: number;
+	rows: number;
+	jpegQuality: number;
+	hardwareMode: TrickplayHardwareMode;
+	hwAccel: string;
+	gpuDevices: string[] | null;
+}
+
 export interface IndexerSettings {
 	providers: Record<string, IndexerProviderSetting>;
 	concurrency: Record<string, number>;
 	language: string;
 	subtitles: IndexerSubtitleSetting;
 	themes: { enabled: boolean };
+	trickplay: IndexerTrickplaySetting;
 	transcoding: { hwAccel: string; gpuDevices: string[] | null };
 	plugins: Array<{ id: string; version: string; entry: string; backendEntry?: string; streamerEntry?: string; capabilities: string[] }>;
 }
+
+const DEFAULT_TRICKPLAY_SETTING: IndexerTrickplaySetting = {
+	enabled: true,
+	intervalSeconds: 10,
+	width: 320,
+	columns: 10,
+	rows: 10,
+	jpegQuality: 85,
+	hardwareMode: "auto",
+	hwAccel: "none",
+	gpuDevices: null,
+};
+
+const TRICKPLAY_HARDWARE_MODES = new Set<string>(["auto", "cpu", "gpu"]);
+const TRICKPLAY_HW_ACCELS = new Set<string>(["none", "nvenc", "vaapi", "qsv", "videotoolbox"]);
 
 const LANGUAGE_PATTERN = /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/;
 
@@ -71,6 +102,8 @@ export class IndexerSettingsService {
 				return this.validateConcurrency(value);
 			case INDEXER_SUBTITLES_KEY:
 				return this.validateSubtitles(value, isRecord(current) ? current : {});
+			case INDEXER_TRICKPLAY_KEY:
+				return this.validateTrickplay(value);
 			default:
 				return value;
 		}
@@ -129,6 +162,7 @@ export class IndexerSettingsService {
 			autoFetch: subs.autoFetch !== false,
 		};
 		const themes = { enabled: value("themes_enabled") === true };
+		const trickplay = this.normalizeTrickplay(value("indexer_trickplay"));
 		const hwAccel = value("transcode_hw_accel");
 		const gpuDevices = value("transcode_gpu_devices");
 		const transcoding = {
@@ -160,8 +194,71 @@ export class IndexerSettingsService {
 			language: typeof language === "string" ? language : "en",
 			subtitles,
 			themes,
+			trickplay,
 			transcoding,
 			plugins,
+		};
+	}
+
+	private normalizeTrickplay(raw: unknown): IndexerTrickplaySetting {
+		if (!isRecord(raw)) {
+			return { ...DEFAULT_TRICKPLAY_SETTING };
+		}
+		const intInRange = (v: unknown, min: number, max: number, fallback: number) => (typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? v : fallback);
+		const hardwareMode = typeof raw.hardwareMode === "string" && TRICKPLAY_HARDWARE_MODES.has(raw.hardwareMode) ? (raw.hardwareMode as TrickplayHardwareMode) : DEFAULT_TRICKPLAY_SETTING.hardwareMode;
+		const hwAccel = typeof raw.hwAccel === "string" && TRICKPLAY_HW_ACCELS.has(raw.hwAccel) ? raw.hwAccel : DEFAULT_TRICKPLAY_SETTING.hwAccel;
+		const gpuDevices = Array.isArray(raw.gpuDevices) ? raw.gpuDevices.filter((entry): entry is string => typeof entry === "string" && entry.trim().length > 0) : null;
+		return {
+			enabled: typeof raw.enabled === "boolean" ? raw.enabled : DEFAULT_TRICKPLAY_SETTING.enabled,
+			intervalSeconds: intInRange(raw.intervalSeconds, 1, 60, DEFAULT_TRICKPLAY_SETTING.intervalSeconds),
+			width: intInRange(raw.width, 160, 640, DEFAULT_TRICKPLAY_SETTING.width),
+			columns: intInRange(raw.columns, 1, 20, DEFAULT_TRICKPLAY_SETTING.columns),
+			rows: intInRange(raw.rows, 1, 20, DEFAULT_TRICKPLAY_SETTING.rows),
+			jpegQuality: intInRange(raw.jpegQuality, 20, 100, DEFAULT_TRICKPLAY_SETTING.jpegQuality),
+			hardwareMode,
+			hwAccel,
+			gpuDevices: gpuDevices && gpuDevices.length > 0 ? gpuDevices : null,
+		};
+	}
+
+	private validateTrickplay(value: unknown): IndexerTrickplaySetting {
+		if (!isRecord(value)) {
+			throw new BadRequest("The indexer_trickplay setting must be an object.");
+		}
+		const intField = (field: string, min: number, max: number, fallback: number): number => {
+			const raw = value[field];
+			if (raw === undefined) return fallback;
+			if (typeof raw !== "number" || !Number.isInteger(raw) || raw < min || raw > max) {
+				throw new BadRequest(`Trickplay ${field} must be an integer between ${min} and ${max}.`);
+			}
+			return raw;
+		};
+		if (value.enabled !== undefined && typeof value.enabled !== "boolean") {
+			throw new BadRequest("Trickplay enabled must be a boolean.");
+		}
+		const hardwareMode = value.hardwareMode ?? DEFAULT_TRICKPLAY_SETTING.hardwareMode;
+		if (typeof hardwareMode !== "string" || !TRICKPLAY_HARDWARE_MODES.has(hardwareMode)) {
+			throw new BadRequest("Trickplay hardwareMode must be auto, cpu, or gpu.");
+		}
+		const hwAccel = value.hwAccel ?? DEFAULT_TRICKPLAY_SETTING.hwAccel;
+		if (typeof hwAccel !== "string" || !TRICKPLAY_HW_ACCELS.has(hwAccel)) {
+			throw new BadRequest("Trickplay hwAccel must be none, nvenc, vaapi, qsv, or videotoolbox.");
+		}
+		const rawGpus = value.gpuDevices;
+		if (rawGpus !== undefined && rawGpus !== null && (!Array.isArray(rawGpus) || !rawGpus.every((entry) => typeof entry === "string"))) {
+			throw new BadRequest("Trickplay gpuDevices must be an array of device strings or null.");
+		}
+		const gpuDevices = Array.isArray(rawGpus) ? rawGpus.map((entry) => entry.trim()).filter(Boolean) : null;
+		return {
+			enabled: value.enabled ?? DEFAULT_TRICKPLAY_SETTING.enabled,
+			intervalSeconds: intField("intervalSeconds", 1, 60, DEFAULT_TRICKPLAY_SETTING.intervalSeconds),
+			width: intField("width", 160, 640, DEFAULT_TRICKPLAY_SETTING.width),
+			columns: intField("columns", 1, 20, DEFAULT_TRICKPLAY_SETTING.columns),
+			rows: intField("rows", 1, 20, DEFAULT_TRICKPLAY_SETTING.rows),
+			jpegQuality: intField("jpegQuality", 20, 100, DEFAULT_TRICKPLAY_SETTING.jpegQuality),
+			hardwareMode: hardwareMode as TrickplayHardwareMode,
+			hwAccel,
+			gpuDevices: gpuDevices && gpuDevices.length > 0 ? gpuDevices : null,
 		};
 	}
 

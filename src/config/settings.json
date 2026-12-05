@@ -277,6 +277,21 @@
 		"isPublic": false
 	},
 	{ "key": "themes_enabled", "defaultValue": false, "isPublic": true },
+	{
+		"key": "indexer_trickplay",
+		"defaultValue": {
+			"enabled": true,
+			"intervalSeconds": 10,
+			"width": 320,
+			"columns": 10,
+			"rows": 10,
+			"jpegQuality": 85,
+			"hardwareMode": "auto",
+			"hwAccel": "none",
+			"gpuDevices": null
+		},
+		"isPublic": false
+	},
 	{ "key": "trailers_cache_enabled", "defaultValue": false, "isPublic": false },
 	{ "key": "requests_enabled", "defaultValue": false, "isPublic": true },
 	{ "key": "requests_auto_approve", "defaultValue": false, "isPublic": false },
