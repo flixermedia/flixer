@@ -203,10 +203,7 @@ async function mountLinux(target: MountTarget, path: string): Promise<void> {
 		await run(command, args, secretsOf(target), env);
 	} catch (error: unknown) {
 		if (error instanceof MountError && process.getuid?.() !== 0) {
-			const hint =
-				existsSync("/.dockerenv") && process.env.UPDATER_MODE !== "systemd"
-					? "Mounting a share from inside the container needs root or the SYS_ADMIN capability (Linux hosts only, with deploy/docker/docker-compose.smb.yml). On Docker Desktop (macOS/Windows) use docker-compose.smb-volume.yml instead, or mount the share yourself and list its folder in STREAM_MEDIA_ROOT."
-					: "Mounting SMB/NFS shares on Linux requires root or SMB_MOUNT_SUDO=true with passwordless sudo for mount/umount. In unprivileged Proxmox LXC containers, mount the share on the Proxmox host and bind-mount it into /media instead.";
+			const hint = existsSync("/.dockerenv") && process.env.UPDATER_MODE !== "systemd" ? "Mounting a share from inside the container needs root or the SYS_ADMIN capability (Linux hosts only, with deploy/docker/docker-compose.smb.yml). On Docker Desktop (macOS/Windows) use docker-compose.smb-volume.yml instead, or mount the share yourself and list its folder in STREAM_MEDIA_ROOT." : "Mounting SMB/NFS shares on Linux requires root or SMB_MOUNT_SUDO=true with passwordless sudo for mount/umount. In unprivileged Proxmox LXC containers, mount the share on the Proxmox host and bind-mount it into /media instead.";
 			throw new MountError(`${error.message} ${hint}`);
 		}
 		throw error;
@@ -268,5 +265,46 @@ export async function unmountShare(target: Pick<MountTarget, "id" | "host" | "sh
 		await run(...privileged("umount", [path]), []);
 	}
 	await rmdir(path).catch(() => undefined);
+
+}
+
+export interface OrphanCleanupOptions {
+	baseDir?: string;
+	isMountedFn?: (path: string) => Promise<boolean>;
+	unmountFn?: (path: string) => Promise<void>;
+}
+
+/**
+ * Unmounts any orphaned mount folders not in activeShareIds, then removes them
+ * with rmdir only if unmounted and completely empty (never deletes data).
+ */
+export async function cleanupOrphanedMounts(activeShareIds: ReadonlySet<string>, options: OrphanCleanupOptions = {}): Promise<void> {
+
+	if (process.platform !== "linux" && process.platform !== "darwin") {
+		return;
+	}
+	const baseDir = options.baseDir ?? mountBaseDir();
+	const checkMounted = options.isMountedFn ?? isMounted;
+	const unmountPath = options.unmountFn ?? (async (dir: string) => {
+		await run(...privileged("umount", [dir]), []);
+	});
+
+	const entries = await readdir(baseDir, { withFileTypes: true }).catch(() => []);
+	for (const entry of entries) {
+		if (!entry.isDirectory() || activeShareIds.has(entry.name)) {
+			continue;
+		}
+		const dir = join(baseDir, entry.name);
+		if (await checkMounted(dir)) {
+			const unmounted = await unmountPath(dir).then(
+				() => true,
+				() => false,
+			);
+			if (!unmounted || (await checkMounted(dir))) {
+				continue;
+			}
+		}
+		await rmdir(dir).catch(() => undefined);
+	}
 
 }

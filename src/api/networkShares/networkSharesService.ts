@@ -5,7 +5,7 @@ import { DataSource } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
 import { NetworkShare, type NetworkShareProtocol } from "../../entities/networkShare.entity.js";
 import type { MediaRoot } from "../mediaLibraries/mediaRootsService.js";
-import { localPathFor, mountShare, MountError, unmountShare, type MountTarget } from "./shareMounter.js";
+import { cleanupOrphanedMounts, localPathFor, mountShare, MountError, unmountShare, type MountTarget } from "./shareMounter.js";
 import { decryptSecret, encryptSecret } from "./shareSecrets.js";
 
 type ShareStatus = "connecting" | "connected" | "error";
@@ -148,6 +148,7 @@ export class NetworkSharesService {
 
 	async $onInit(): Promise<void> {
 		await this.reload();
+		void cleanupOrphanedMounts(new Set(this.shares.keys())).catch(() => undefined);
 		// Connecting can be slow when a share is down, so it must not hold up startup.
 		for (const share of this.shares.values()) {
 			void this.connect(share).catch(() => undefined);
