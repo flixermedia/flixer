@@ -72,11 +72,11 @@ export class CloudEntitlementService {
 	constructor(@Inject(DefaultDataSource) private readonly dataSource: DataSource) {}
 
 	private getCloudWebUrl(): string {
-		return normalizeCloudBaseUrl(appConfig().get("cloudWebUrl") || "https://flixer.dev");
+		return normalizeCloudBaseUrl(appConfig().get("cloudWebUrl") || "https://cloud.flixer.dev");
 	}
 
 	private getCloudApiUrl(): string {
-		return normalizeCloudBaseUrl(appConfig().get("cloudApiUrl") || "https://us-central1-flixermedia.cloudfunctions.net");
+		return normalizeCloudBaseUrl(appConfig().get("cloudApiUrl") || "https://cloud.flixer.dev/api");
 	}
 
 	private async getSetting<T>(key: string): Promise<T | null> {

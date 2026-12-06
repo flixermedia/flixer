@@ -5,14 +5,16 @@ import { DefaultDataSource } from "../../datasources/defaultDataSource.datasourc
 import { Setting } from "../../entities/setting.entity.js";
 import { PluginInstallation } from "../../entities/pluginInstallation.entity.js";
 import { SECRET_MASK } from "../settings/secretMask.js";
+import { decryptCloudSecret } from "../cloud/cloudSecrets.js";
 import { isRecord } from "../../utils/isRecord.js";
 
 export const INDEXER_LANGUAGE_KEY = "indexer_language";
 export const INDEXER_PROVIDERS_KEY = "indexer_providers";
 export const INDEXER_CONCURRENCY_KEY = "indexer_concurrency";
+export const INDEXER_FLIXER_DATABASE_KEY = "indexer_flixer_database";
 const INDEXER_SUBTITLES_KEY = "indexer_subtitles";
 const INDEXER_TRICKPLAY_KEY = "indexer_trickplay";
-export const INDEXER_SETTING_KEYS = [INDEXER_LANGUAGE_KEY, INDEXER_PROVIDERS_KEY, INDEXER_CONCURRENCY_KEY, INDEXER_SUBTITLES_KEY, INDEXER_TRICKPLAY_KEY];
+export const INDEXER_SETTING_KEYS = [INDEXER_LANGUAGE_KEY, INDEXER_PROVIDERS_KEY, INDEXER_CONCURRENCY_KEY, INDEXER_SUBTITLES_KEY, INDEXER_TRICKPLAY_KEY, INDEXER_FLIXER_DATABASE_KEY];
 
 /** Providers that need an API key (or client name) and the ones that work without one. */
 const KEYED_PROVIDERS = ["tmdb", "tvdb", "omdb", "fanart", "audiodb", "discogs", "anidb"];
@@ -54,6 +56,14 @@ export interface IndexerTrickplaySetting {
 	gpuDevices: string[] | null;
 }
 
+export interface FlixerDatabaseSetting {
+	contributeEnabled: boolean;
+	readEnabled: boolean;
+	endpointUrl?: string;
+	entitlementsToken?: string;
+	instanceId?: string;
+}
+
 export interface IndexerSettings {
 	providers: Record<string, IndexerProviderSetting>;
 	concurrency: Record<string, number>;
@@ -63,6 +73,7 @@ export interface IndexerSettings {
 	trickplay: IndexerTrickplaySetting;
 	transcoding: { hwAccel: string; gpuDevices: string[] | null };
 	plugins: Array<{ id: string; version: string; entry: string; backendEntry?: string; streamerEntry?: string; capabilities: string[] }>;
+	flixerDatabase: FlixerDatabaseSetting;
 }
 
 const DEFAULT_TRICKPLAY_SETTING: IndexerTrickplaySetting = {
@@ -104,6 +115,8 @@ export class IndexerSettingsService {
 				return this.validateSubtitles(value, isRecord(current) ? current : {});
 			case INDEXER_TRICKPLAY_KEY:
 				return this.validateTrickplay(value);
+			case INDEXER_FLIXER_DATABASE_KEY:
+				return this.validateFlixerDatabase(value);
 			default:
 				return value;
 		}
@@ -188,6 +201,7 @@ export class IndexerSettingsService {
 				},
 			];
 		});
+		const flixerDatabase = this.buildFlixerDatabaseSetting(value(INDEXER_FLIXER_DATABASE_KEY), value("cloud_link"), value("cloud_instance_id"));
 		return {
 			providers,
 			concurrency,
@@ -197,6 +211,50 @@ export class IndexerSettingsService {
 			trickplay,
 			transcoding,
 			plugins,
+			flixerDatabase,
+		};
+	}
+
+	private validateFlixerDatabase(value: unknown): { contributeEnabled: boolean; readEnabled: boolean; endpointUrl?: string } {
+		if (!isRecord(value)) {
+			throw new BadRequest("The indexer_flixer_database setting must be an object.");
+		}
+		const out: { contributeEnabled: boolean; readEnabled: boolean; endpointUrl?: string } = {
+			contributeEnabled: value.contributeEnabled !== false,
+			readEnabled: value.readEnabled !== false,
+		};
+		if (typeof value.endpointUrl === "string" && value.endpointUrl.trim()) {
+			try {
+				const parsed = new URL(value.endpointUrl.trim());
+				if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+					throw new Error("invalid protocol");
+				}
+				out.endpointUrl = parsed.toString().replace(/\/+$/, "");
+			} catch {
+				throw new BadRequest("Flixer Database endpointUrl must be a valid HTTP or HTTPS URL.");
+			}
+		}
+		return out;
+	}
+
+	private buildFlixerDatabaseSetting(raw: unknown, cloudLinkRaw: unknown, instanceIdRaw: unknown): FlixerDatabaseSetting {
+		const cfg = isRecord(raw) ? raw : {};
+		let entitlementsToken: string | undefined;
+		if (isRecord(cloudLinkRaw) && typeof cloudLinkRaw.entitlementsTokenEncrypted === "string" && cloudLinkRaw.entitlementsTokenEncrypted) {
+			try {
+				entitlementsToken = decryptCloudSecret(cloudLinkRaw.entitlementsTokenEncrypted);
+			} catch {
+				entitlementsToken = undefined;
+			}
+		}
+		const instanceId = typeof instanceIdRaw === "string" && instanceIdRaw.trim() ? instanceIdRaw.trim() : undefined;
+		const connected = Boolean(entitlementsToken);
+		return {
+			contributeEnabled: cfg.contributeEnabled !== false,
+			readEnabled: connected && cfg.readEnabled !== false,
+			...(typeof cfg.endpointUrl === "string" && cfg.endpointUrl.trim() ? { endpointUrl: cfg.endpointUrl.trim() } : {}),
+			...(entitlementsToken ? { entitlementsToken } : {}),
+			...(instanceId ? { instanceId } : {}),
 		};
 	}
 

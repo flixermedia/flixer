@@ -33,24 +33,31 @@
 			"path": "../flixer-data"
 		},
 		{
+			"name": "flixer-cloud",
 			"path": "../flixer-cloud"
 		},
 		{
+			"name": "flixer-ai",
 			"path": "../flixer-ai"
 		},
 		{
+			"name": "flixer-logger",
 			"path": "../flixer-logger"
 		},
 		{
+			"name": "jellyfin-plugin-flixer",
 			"path": "../jellyfin-plugin-flixer"
 		},
 		{
+			"name": "flixer-invites",
 			"path": "../flixer-invites"
 		},
 		{
+			"name": "flixer-apt",
 			"path": "../flixer-apt"
 		},
 		{
+			"name": ".github",
 			"path": "../.github"
 		}
 	],
