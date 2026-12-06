@@ -11,6 +11,8 @@ import type { CloudAccount, CloudEntitlementStatus, CloudPlan, StoredCloudLinkSt
 const CLOUD_LINK_SETTING = "cloud_link_state";
 const CLOUD_INSTANCE_ID_SETTING = "cloud_instance_id";
 const CLOUD_AUTO_SYNC_SETTING = "cloud_auto_sync_enabled";
+const CLOUD_WEB_URL_SETTING = "cloud_web_url";
+const CLOUD_API_URL_SETTING = "cloud_api_url";
 const OAUTH_CLIENT_ID = "flixer-server";
 const OFFLINE_GRACE_DAYS = 7;
 const OFFLINE_GRACE_MS = OFFLINE_GRACE_DAYS * 24 * 60 * 60 * 1000;
@@ -68,15 +70,29 @@ function validateRedirectUri(raw: string): string {
 export class CloudEntitlementService {
 
 	private refreshInFlight: Promise<StoredCloudLinkState> | null = null;
+	private cloudWebUrlOverride: string | null = null;
+	private cloudApiUrlOverride: string | null = null;
+	private overridesLoaded = false;
 
 	constructor(@Inject(DefaultDataSource) private readonly dataSource: DataSource) {}
 
+	private async loadUrlOverrides(): Promise<void> {
+		if (this.overridesLoaded) return;
+		const [web, api] = await Promise.all([
+			this.getSetting<string>(CLOUD_WEB_URL_SETTING),
+			this.getSetting<string>(CLOUD_API_URL_SETTING),
+		]);
+		this.cloudWebUrlOverride = typeof web === "string" && web.trim() ? normalizeCloudBaseUrl(web) : null;
+		this.cloudApiUrlOverride = typeof api === "string" && api.trim() ? normalizeCloudBaseUrl(api) : null;
+		this.overridesLoaded = true;
+	}
+
 	private getCloudWebUrl(): string {
-		return normalizeCloudBaseUrl(appConfig().get("cloudWebUrl") || "https://cloud.flixer.dev");
+		return this.cloudWebUrlOverride || normalizeCloudBaseUrl(appConfig().get("cloudWebUrl") || "https://cloud.flixer.dev");
 	}
 
 	private getCloudApiUrl(): string {
-		return normalizeCloudBaseUrl(appConfig().get("cloudApiUrl") || "https://cloud.flixer.dev/api");
+		return this.cloudApiUrlOverride || normalizeCloudBaseUrl(appConfig().get("cloudApiUrl") || "https://cloud.flixer.dev/api");
 	}
 
 	private async getSetting<T>(key: string): Promise<T | null> {
@@ -118,6 +134,7 @@ export class CloudEntitlementService {
 
 	private toPublicStatus(stored: StoredCloudLinkState | null, autoSyncEnabled: boolean, instanceId: string | null): CloudEntitlementStatus {
 		const cloudWebUrl = this.getCloudWebUrl();
+		const cloudApiUrl = this.getCloudApiUrl();
 		if (!stored) {
 			return {
 				connected: false,
@@ -133,6 +150,7 @@ export class CloudEntitlementService {
 				lastSyncAttemptAt: null,
 				lastError: null,
 				cloudWebUrl,
+				cloudApiUrl,
 			};
 		}
 
@@ -189,16 +207,59 @@ export class CloudEntitlementService {
 			lastSyncAttemptAt: stored.lastSyncAttemptAt,
 			lastError,
 			cloudWebUrl,
+			cloudApiUrl,
 		};
 	}
 
 	async getStatus(): Promise<CloudEntitlementStatus> {
+		await this.loadUrlOverrides();
 		const [stored, autoSyncEnabled, instanceId] = await Promise.all([this.getSetting<StoredCloudLinkState>(CLOUD_LINK_SETTING), this.isAutoSyncEnabled(), this.getSetting<string>(CLOUD_INSTANCE_ID_SETTING)]);
 		return this.toPublicStatus(stored, autoSyncEnabled, instanceId);
 	}
 
 	async setAutoSyncEnabled(enabled: boolean): Promise<CloudEntitlementStatus> {
 		await this.setSetting(CLOUD_AUTO_SYNC_SETTING, Boolean(enabled));
+		return this.getStatus();
+	}
+
+	private parseOptionalHttpUrl(raw: string): string | null {
+		const trimmed = raw.trim();
+		if (!trimmed) return null;
+		let parsed: URL;
+		try {
+			parsed = new URL(trimmed);
+		} catch {
+			throw new BadRequest("Invalid Cloud URL.");
+		}
+		if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+			throw new BadRequest("Cloud URL must use http:// or https://.");
+		}
+		return normalizeCloudBaseUrl(parsed.toString());
+	}
+
+	async updateSettings(input: { autoSyncEnabled?: boolean; cloudWebUrl?: string; cloudApiUrl?: string }): Promise<CloudEntitlementStatus> {
+		await this.loadUrlOverrides();
+		if (typeof input.autoSyncEnabled === "boolean") {
+			await this.setSetting(CLOUD_AUTO_SYNC_SETTING, input.autoSyncEnabled);
+		}
+		if (typeof input.cloudWebUrl === "string") {
+			const parsed = this.parseOptionalHttpUrl(input.cloudWebUrl);
+			if (parsed) {
+				await this.setSetting(CLOUD_WEB_URL_SETTING, parsed);
+			} else {
+				await this.deleteSetting(CLOUD_WEB_URL_SETTING);
+			}
+			this.cloudWebUrlOverride = parsed;
+		}
+		if (typeof input.cloudApiUrl === "string") {
+			const parsed = this.parseOptionalHttpUrl(input.cloudApiUrl);
+			if (parsed) {
+				await this.setSetting(CLOUD_API_URL_SETTING, parsed);
+			} else {
+				await this.deleteSetting(CLOUD_API_URL_SETTING);
+			}
+			this.cloudApiUrlOverride = parsed;
+		}
 		return this.getStatus();
 	}
 
@@ -245,6 +306,7 @@ export class CloudEntitlementService {
 	}
 
 	async getValidAccessToken(): Promise<string> {
+		await this.loadUrlOverrides();
 		const stored = await this.getSetting<StoredCloudLinkState>(CLOUD_LINK_SETTING);
 		if (!stored) {
 			throw new Forbidden("This server is not connected to Flixer Cloud.");
@@ -486,6 +548,7 @@ export class CloudEntitlementService {
 	}
 
 	async getValidAccessToken(): Promise<string> {
+		await this.loadUrlOverrides();
 		const stored = await this.getSetting<StoredCloudLinkState>(CLOUD_LINK_SETTING);
 		if (!stored) {
 			throw new Forbidden("Flixer Cloud is not connected.");

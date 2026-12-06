@@ -29,6 +29,7 @@ export interface CloudEntitlementStatus {
 	lastSyncAttemptAt: string | null;
 	lastError: string | null;
 	cloudWebUrl: string;
+	cloudApiUrl: string;
 }
 
 export interface StoredCloudLinkState {

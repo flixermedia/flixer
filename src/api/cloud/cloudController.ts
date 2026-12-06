@@ -45,8 +45,11 @@ export class CloudController {
 	}
 
 	@Post("/settings")
-	async updateSettings(@BodyParams("autoSyncEnabled") autoSyncEnabled: boolean, @HeaderParams("authorization") authorization?: string) {
+	async updateSettings(
+		@BodyParams() body: { autoSyncEnabled?: boolean; cloudWebUrl?: string; cloudApiUrl?: string },
+		@HeaderParams("authorization") authorization?: string,
+	) {
 		await this.authService.requireAdminSession(authorization);
-		return this.cloudEntitlements.setAutoSyncEnabled(autoSyncEnabled);
+		return this.cloudEntitlements.updateSettings(body ?? {});
 	}
 }
