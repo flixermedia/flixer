@@ -60,6 +60,8 @@ export class AdminIndexerController {
 				libraryId: id.toLowerCase(),
 				force: request?.force === true,
 				trickplayOnly: request?.trickplayOnly === true,
+				disableProviderLookups: request?.disableProviderLookups === true,
+				requireCompleteMatch: request?.requireCompleteMatch === true,
 				trackProgress: request?.force === true && paths === undefined && !request?.trickplayOnly,
 				jobs,
 				...(paths ? { paths } : {}),

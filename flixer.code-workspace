@@ -59,6 +59,9 @@
 		{
 			"name": ".github",
 			"path": "../.github"
+		},
+		{
+			"path": "../flixer-database"
 		}
 	],
 	"settings": {

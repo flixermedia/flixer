@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { Setting } from "../../entities/setting.entity.js";
-import { AppearanceService, LOGIN_LAYOUT_SETTING, LOGIN_LAYOUTS } from "./appearanceService.js";
+import { AppearanceService, LIQUID_GLASS_SETTING, LOGIN_LAYOUT_SETTING, LOGIN_LAYOUTS } from "./appearanceService.js";
 
 function setup(initial?: unknown) {
 
@@ -40,6 +40,30 @@ describe("browser login layout", () => {
 		const { service, settings } = setup();
 		for (const loginLayout of ["unknown", null, 1, {}]) {
 			await expect(service.saveSettings({ loginLayout })).rejects.toThrow("Choose a valid login layout.");
+		}
+		expect(settings.upsert).not.toHaveBeenCalled();
+	});
+});
+
+describe("liquid glass setting", () => {
+	it("defaults to enabled and can be toggled off and on", async () => {
+		const { service, auth, settings } = setup();
+		expect((await service.publicState()).liquidGlassEnabled).toBe(true);
+		expect((await service.adminState()).liquidGlassEnabled).toBe(true);
+
+		expect((await service.saveSettings({ liquidGlassEnabled: false }, "admin")).liquidGlassEnabled).toBe(false);
+		expect((await service.publicState()).liquidGlassEnabled).toBe(false);
+		expect(settings.upsert).toHaveBeenCalledWith({ key: LIQUID_GLASS_SETTING, value: false, isPublic: false }, ["key"]);
+		expect(auth.requireAdmin).toHaveBeenCalledWith("admin");
+
+		expect((await service.saveSettings({ liquidGlassEnabled: true }, "admin")).liquidGlassEnabled).toBe(true);
+		expect((await service.publicState()).liquidGlassEnabled).toBe(true);
+	});
+
+	it("rejects non-boolean liquidGlassEnabled values", async () => {
+		const { service, settings } = setup();
+		for (const liquidGlassEnabled of ["false", 0, null, {}]) {
+			await expect(service.saveSettings({ liquidGlassEnabled })).rejects.toThrow("liquidGlassEnabled must be true or false.");
 		}
 		expect(settings.upsert).not.toHaveBeenCalled();
 	});

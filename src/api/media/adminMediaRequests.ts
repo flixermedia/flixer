@@ -1,4 +1,4 @@
-import { CollectionOf, Integer, MaxItems, MaxLength, Minimum, Nullable, Pattern, Property, Required, Schema } from "@tsed/schema";
+import { CollectionOf, Enum, Integer, MaxItems, MaxLength, Minimum, Nullable, Pattern, Property, Required, Schema } from "@tsed/schema";
 
 const LANGUAGE_PATTERN = "^[A-Za-z]{2,3}([-_][A-Za-z0-9]{2,4})?$";
 
@@ -114,6 +114,10 @@ export class UpdateMediaItemRequest {
 	@Property()
 	@Schema({ type: "object", additionalProperties: { type: ["string", "null"], maxLength: 256 } } as never)
 	providerIds?: Record<string, string | null>;
+
+	@Property()
+	@Enum("aired", "dvd", "absolute")
+	episodeOrder?: "aired" | "dvd" | "absolute";
 
 	@Property()
 	@CollectionOf(UpdateMediaChapterRequest)

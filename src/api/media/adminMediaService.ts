@@ -10,9 +10,10 @@ import { UpdateMediaItemRequest } from "./adminMediaRequests.js";
 import { computeBlurhash } from "./blurhash.js";
 import { normalizeChapterTitle } from "./chapterTitles.js";
 import { normalizeWidth, resizeImage } from "./mediaImageResizer.js";
+import { dataPath } from "../../config/dataPath.js";
 import { deleteUpload, detectImageType, MANUAL_PROVIDER, MAX_MEDIA_IMAGE_BYTES, mimeForUpload, readUpload, saveUpload, UPLOAD_PREFIX, uploadFilename } from "./mediaImageStorage.js";
 
-const MEDIA_IMAGE_TYPES = ["poster", "backdrop", "logo", "banner", "thumb", "disc"] as const;
+const MEDIA_IMAGE_TYPES = ["poster", "backdrop", "logo", "banner", "thumb", "disc", "back"] as const;
 const MAX_IMAGES_PER_ITEM = 60;
 const PROVIDER_ID_PATTERN = /^[a-z][a-z0-9_-]{0,31}$/;
 const MAX_PROVIDER_ID_LENGTH = 256;
@@ -40,6 +41,8 @@ export interface MediaItemImage {
 	available: boolean;
 	/** Uploaded by an admin, so it can be removed and survives rescans. */
 	manual: boolean;
+	/** Local file location on disk, if downloaded or stored alongside the media. */
+	path: string | null;
 }
 
 function providerIdField(provider: string): string {
@@ -49,6 +52,12 @@ function providerIdField(provider: string): string {
 function toImage(raw: unknown, index: number): MediaItemImage {
 
 	const image = (raw ?? {}) as StoredImage;
+	const upload = uploadFilename(image.path);
+	const localPath = upload
+		? dataPath("cache", "library", upload)
+		: typeof image.path === "string" && image.path.length > 0
+			? image.path
+			: null;
 	return {
 		index,
 		type: typeof image.type === "string" ? image.type : "poster",
@@ -58,7 +67,8 @@ function toImage(raw: unknown, index: number): MediaItemImage {
 		language: typeof image.language === "string" && image.language ? image.language : null,
 		blurhash: typeof image.blurhash === "string" && image.blurhash ? image.blurhash : null,
 		available: typeof image.path === "string" && image.path.length > 0,
-		manual: image.provider === MANUAL_PROVIDER && uploadFilename(image.path) !== null,
+		manual: image.provider === MANUAL_PROVIDER && upload !== null,
+		path: localPath,
 	};
 
 }
@@ -441,6 +451,13 @@ export class AdminMediaService {
 			item.metadata = request.overview === null || request.overview.trim() === "" ? rest : { ...rest, overview: request.overview };
 			edited.add("overview");
 		}
+		if (request.episodeOrder !== undefined) {
+			item.metadata = {
+				...(item.metadata ?? {}),
+				episodeOrder: request.episodeOrder,
+			};
+			edited.add("episodeOrder");
+		}
 		if (request.chapters !== undefined) {
 			const durationMs = Number(item.technical?.duration) * 1000;
 			const chapters = request.chapters
@@ -542,6 +559,8 @@ export class AdminMediaService {
 			throw new BadRequest("This item has no files on disk to rescan.");
 		}
 		const series = item.type === "season" || item.type === "episode" ? await this.findSeriesParent(item) : null;
+		const episodeOrderRaw = item.type === "series" ? item.metadata?.episodeOrder : series?.metadata?.episodeOrder;
+		const episodeOrder = typeof episodeOrderRaw === "string" && ["aired", "dvd", "absolute"].includes(episodeOrderRaw) ? episodeOrderRaw : undefined;
 		return this.indexer.request("POST", "/internal/refresh", {
 			body: {
 				libraryId: item.libraryId,
@@ -550,6 +569,7 @@ export class AdminMediaService {
 				priority,
 				providerIds: item.providerIds ?? {},
 				...(series ? { seriesProviderIds: series.providerIds ?? {} } : {}),
+				...(episodeOrder ? { episodeOrder } : {}),
 			},
 		});
 	}

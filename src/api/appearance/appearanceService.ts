@@ -15,9 +15,10 @@ const USER_SELECTION_SETTING = "theme_user_selection_enabled";
 const SELECTABLE_THEMES_SETTING = "theme_user_selectable_ids";
 const SCHEDULES_SETTING = "theme_schedules";
 const LIBRARY_ACCENTS_SETTING = "theme_library_accents";
+export const LIQUID_GLASS_SETTING = "liquid_glass_enabled";
 export const LOGIN_LAYOUT_SETTING = "login_layout";
 export const LOGIN_LAYOUTS = ["classic", "spotlight", "centered", "studio", "cinema", "custom"] as const;
-export const APPEARANCE_SETTING_KEYS: readonly string[] = [ACTIVE_THEME_SETTING, USER_SELECTION_SETTING, SELECTABLE_THEMES_SETTING, SCHEDULES_SETTING, LIBRARY_ACCENTS_SETTING, LOGIN_LAYOUT_SETTING];
+export const APPEARANCE_SETTING_KEYS: readonly string[] = [ACTIVE_THEME_SETTING, USER_SELECTION_SETTING, SELECTABLE_THEMES_SETTING, SCHEDULES_SETTING, LIBRARY_ACCENTS_SETTING, LOGIN_LAYOUT_SETTING, LIQUID_GLASS_SETTING];
 
 const MAX_CUSTOM_THEMES = 50;
 const MAX_VERSIONS = 20;
@@ -52,6 +53,7 @@ export interface AppearanceState {
 	schedules: ThemeSchedule[];
 	libraryAccents: Record<string, string>;
 	loginLayout: LoginLayout;
+	liquidGlassEnabled: boolean;
 	themes: ThemeView[];
 }
 
@@ -60,6 +62,7 @@ export interface PublicAppearance {
 	userSelectionEnabled: boolean;
 	libraryAccents: Record<string, string>;
 	loginLayout: LoginLayout;
+	liquidGlassEnabled: boolean;
 	themes: ThemeView[];
 }
 
@@ -111,7 +114,7 @@ export class AppearanceService {
 		};
 	}
 
-	private async readSettings(): Promise<{ activeThemeId: string; userSelectionEnabled: boolean; selectableThemeIds: string[]; schedules: ThemeSchedule[]; libraryAccents: Record<string, string>; loginLayout: LoginLayout }> {
+	private async readSettings(): Promise<{ activeThemeId: string; userSelectionEnabled: boolean; selectableThemeIds: string[]; schedules: ThemeSchedule[]; libraryAccents: Record<string, string>; loginLayout: LoginLayout; liquidGlassEnabled: boolean }> {
 		const rows = await this.dataSource.getRepository(Setting).findBy({ key: In([...APPEARANCE_SETTING_KEYS]) });
 		const value = (key: string) => rows.find((row) => row.key === key)?.value;
 		const active = value(ACTIVE_THEME_SETTING);
@@ -124,6 +127,7 @@ export class AppearanceService {
 			schedules: this.storedSchedules(value(SCHEDULES_SETTING)),
 			libraryAccents: this.storedAccents(value(LIBRARY_ACCENTS_SETTING)),
 			loginLayout: LOGIN_LAYOUTS.includes(loginLayout as LoginLayout) ? (loginLayout as LoginLayout) : "classic",
+			liquidGlassEnabled: value(LIQUID_GLASS_SETTING) !== false,
 		};
 	}
 
@@ -166,7 +170,7 @@ export class AppearanceService {
 			const fallback = await repository.findOneBy({ id: DEFAULT_THEME_ID });
 			themes = fallback ? [...themes, fallback] : themes;
 		}
-		return { activeThemeId, userSelectionEnabled: settings.userSelectionEnabled, libraryAccents: settings.libraryAccents, loginLayout: settings.loginLayout, themes: themes.map((theme) => this.view(theme)) };
+		return { activeThemeId, userSelectionEnabled: settings.userSelectionEnabled, libraryAccents: settings.libraryAccents, loginLayout: settings.loginLayout, liquidGlassEnabled: settings.liquidGlassEnabled, themes: themes.map((theme) => this.view(theme)) };
 	}
 
 	async adminState(authorization?: string): Promise<AppearanceState> {
@@ -230,6 +234,12 @@ export class AppearanceService {
 				throw new BadRequest("Choose a valid login layout.");
 			}
 			await this.writeSetting(LOGIN_LAYOUT_SETTING, request.loginLayout);
+		}
+		if (request.liquidGlassEnabled !== undefined) {
+			if (typeof request.liquidGlassEnabled !== "boolean") {
+				throw new BadRequest("liquidGlassEnabled must be true or false.");
+			}
+			await this.writeSetting(LIQUID_GLASS_SETTING, request.liquidGlassEnabled);
 		}
 		return this.adminState(authorization);
 	}

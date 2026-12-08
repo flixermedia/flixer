@@ -12,6 +12,14 @@ export class ScanLibraryRequest {
 	@Property()
 	trickplayOnly?: boolean;
 
+	/** Skips external metadata, image, and lyrics provider lookups during this scan. */
+	@Property()
+	disableProviderLookups?: boolean;
+
+	/** Skips adding items to Flixer unless they have complete metadata. */
+	@Property()
+	requireCompleteMatch?: boolean;
+
 	/** Re-runs only the selected stages and updates only those fields on existing items. */
 	@Property()
 	jobs?: string[];

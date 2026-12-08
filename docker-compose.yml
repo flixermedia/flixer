@@ -112,6 +112,8 @@ services:
             DATA_PATH: /data
             STREAM_MEDIA_ROOT: /media
             STREAMER_PUBLIC_URL: ""
+            FLIXER_CLOUD_URL: ${FLIXER_CLOUD_URL:-}
+            FLIXER_CLOUD_API_URL: ${FLIXER_CLOUD_API_URL:-}
             STREAMER_INTERNAL_URL: http://streamer:8091
             INDEXER_URL: http://indexer:8092
             FLIXER_AI_URL: http://ai:8094
