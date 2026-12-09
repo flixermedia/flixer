@@ -234,6 +234,8 @@ services:
             ALLOW_DOWNLOADS: ${AI_ALLOW_DOWNLOADS:-true}
             SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
         volumes:
+            - ${MEDIA_PATH:-./media}:/media:ro
+            - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/mounts:/data/mounts:ro
             - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/ai:/data/ai
             - flixer-secrets:/run/flixer-secrets:ro
             - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/logs/logger/tls.crt:/run/flixer-secrets/logger-ca.crt:ro
