@@ -1,6 +1,6 @@
 import type { RequestMediaType, RequestSource, RequestStatus } from "../../entities/mediaRequest.entity.js";
 
-export type ExternalCardType = RequestMediaType | "artist" | "collection";
+export type ExternalCardType = RequestMediaType | "collection";
 
 export interface ExternalMediaCard {
 	source: RequestSource;

@@ -1,6 +1,6 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryColumn, UpdateDateColumn } from "typeorm";
 
-export type RequestMediaType = "movie" | "tv" | "music";
+export type RequestMediaType = "movie" | "tv" | "music" | "artist";
 export type RequestSource = "tmdb" | "discogs";
 export type RequestStatus = "pending" | "approved" | "declined" | "failed" | "available";
 

@@ -5,12 +5,12 @@ import type { RequestServiceKind } from "../../entities/requestService.entity.js
 export class CreateMediaRequest {
 
 	@Required()
-	@Enum("movie", "tv", "music")
+	@Enum("movie", "tv", "music", "artist")
 	type!: RequestMediaType;
 
 	@Required()
 	@MinLength(1)
-	@MaxLength(12)
+	@MaxLength(64)
 	externalId!: string;
 
 	/** TV only: the seasons to request; every season when omitted. */

@@ -260,4 +260,30 @@ export class ArrClient {
 		});
 		return { created: true };
 	}
+
+	/** Looks the artist up by name and adds them (monitoring all albums) to Lidarr. */
+	async addArtist(name: string, target: ArrTarget): Promise<{ created: boolean }> {
+		const results = asList(await this.call("GET", `/artist/lookup?term=${encodeURIComponent(name)}`));
+		const wanted = name.trim().toLowerCase();
+		const artist = results.find((entry) => typeof entry.artistName === "string" && entry.artistName.trim().toLowerCase() === wanted) ?? results[0];
+		if (!artist || typeof artist.foreignArtistId !== "string") {
+			throw new ArrError("Lidarr could not find this artist.");
+		}
+		if (typeof artist.id === "number" && artist.id > 0) {
+			await this.call("PUT", `/artist/${artist.id}`, { ...artist, monitored: true });
+			await this.call("POST", "/command", { name: "ArtistSearch", artistId: artist.id });
+			return { created: false };
+		}
+		await this.call("POST", "/artist", {
+			...artist,
+			qualityProfileId: target.qualityProfileId,
+			metadataProfileId: target.metadataProfileId,
+			rootFolderPath: target.rootFolder,
+			tags: target.tags,
+			monitored: true,
+			monitorNewItems: "all",
+			addOptions: { monitor: "all", searchForMissingAlbums: true },
+		});
+		return { created: true };
+	}
 }

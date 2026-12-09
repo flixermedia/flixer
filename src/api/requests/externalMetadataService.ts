@@ -201,9 +201,9 @@ export class ExternalMetadataService {
 		};
 	}
 
-	async search(query: string, type?: RequestMediaType, enabled: Record<RequestMediaType, boolean> = { movie: true, tv: true, music: true }): Promise<ExternalMediaCard[]> {
+	async search(query: string, type?: RequestMediaType, enabled: Record<"movie" | "tv" | "music", boolean> = { movie: true, tv: true, music: true }): Promise<ExternalMediaCard[]> {
 		const config = await this.isConfigured();
-		const wanted = (kind: RequestMediaType) => (!type || type === kind) && enabled[kind];
+		const wanted = (kind: "movie" | "tv" | "music") => (!type || type === kind) && enabled[kind];
 		const jobs: Array<Promise<ExternalMediaCard[]>> = [];
 
 		if (config.tmdb && (wanted("movie") || wanted("tv"))) {

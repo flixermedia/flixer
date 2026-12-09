@@ -21,7 +21,7 @@ import { type RequestSettings, parseRequestSettings, MAX_QUOTA_DAYS, MAX_QUOTA_L
 import { RequestServicesService, clientFor, targetOf } from "./requestServicesService.js";
 import { cachedImageUrl } from "./tmdbImageCache.js";
 
-const KIND_OF: Record<RequestMediaType, RequestServiceKind> = { movie: "radarr", tv: "sonarr", music: "lidarr" };
+const KIND_OF: Record<RequestMediaType, RequestServiceKind> = { movie: "radarr", tv: "sonarr", music: "lidarr", artist: "lidarr" };
 const ALL_STATUSES: RequestStatus[] = ["pending", "approved", "declined", "failed", "available"];
 const MAX_PAGE = 100;
 const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -224,7 +224,7 @@ export class MediaRequestsService {
 	private async libraryMatches(cards: Array<{ type: RequestMediaType; id: string; title: string; year: number | null; source: ExternalMediaCard["source"] }>): Promise<Map<string, string>> {
 		const matches = new Map<string, string>();
 		const repository = this.dataSource.getRepository(MediaItem);
-		const libraryType = (type: RequestMediaType) => (type === "movie" ? "movie" : type === "tv" ? "series" : "album");
+		const libraryType = (type: RequestMediaType) => (type === "movie" ? "movie" : type === "tv" ? "series" : type === "artist" ? "artist" : "album");
 
 		const keys = cards.map((card) => `${card.source}:${card.id}`);
 		const keyed = await repository.find({
@@ -272,7 +272,7 @@ export class MediaRequestsService {
 			throw new NotFound("This kind of request is not available.");
 		}
 		const detail = await this.metadata.details(type, id);
-		if (type === "artist" || type === "collection") {
+		if (type === "collection") {
 			const items = await this.annotate(detail.items ?? [], false);
 			return {
 				...detail,
@@ -281,9 +281,11 @@ export class MediaRequestsService {
 				requests: [],
 			};
 		}
-		const [annotated] = await this.annotate([detail], false);
-		const libraryItemId = (await this.libraryMatches([{ ...detail, type }])).get(cardKey(type, id)) ?? null;
-		const requests = await this.dataSource.getRepository(MediaRequest).find({ where: { type, externalId: id }, order: { createdAt: "DESC" } });
+		const canonicalId = detail.id;
+		const [annotated] = await this.annotate([{ ...detail, type }], false);
+		const items = detail.items ? await this.annotate(detail.items, false) : undefined;
+		const libraryItemId = type === "artist" ? null : (await this.libraryMatches([{ ...detail, type }])).get(cardKey(type, canonicalId)) ?? null;
+		const requests = await this.dataSource.getRepository(MediaRequest).find({ where: { type, externalId: canonicalId }, order: { createdAt: "DESC" } });
 		const views = await this.toViews(requests);
 		const seasons = detail.seasons?.map((season) => {
 			const covering = requests.find((request) => request.status !== "declined" && (request.seasons === null || request.seasons.includes(season.number)));
@@ -291,6 +293,7 @@ export class MediaRequestsService {
 		});
 		return {
 			...detail,
+			...(items ? { items } : {}),
 			status: annotated.status,
 			requestId: annotated.requestId,
 			seasons: seasons ?? null,
@@ -301,7 +304,7 @@ export class MediaRequestsService {
 
 	async create(user: PublicUser, body: CreateMediaRequest): Promise<MediaRequestView> {
 		const { settings, access } = await this.requireRequester(user);
-		if (!settings[body.type === "movie" ? "movies" : body.type]) {
+		if (!settings[body.type === "movie" ? "movies" : body.type === "artist" ? "music" : body.type]) {
 			throw new Forbidden("This kind of request is turned off.");
 		}
 		if (access.quotaLimit !== null) {
@@ -312,11 +315,12 @@ export class MediaRequestsService {
 		}
 
 		const detail = await this.metadata.details(body.type, body.externalId);
+		const canonicalId = detail.id;
 		const repository = this.dataSource.getRepository(MediaRequest);
 		const existing = await repository.find({
 			where: {
 				type: body.type,
-				externalId: body.externalId,
+				externalId: canonicalId,
 				status: In(["pending", "approved", "available"] as RequestStatus[]),
 			},
 		});
@@ -343,7 +347,7 @@ export class MediaRequestsService {
 			if (existing.length > 0) {
 				throw new Conflict("This has already been requested.");
 			}
-			if ((await this.libraryMatches([detail])).has(cardKey(body.type, body.externalId))) {
+			if ((await this.libraryMatches([detail])).has(cardKey(body.type, canonicalId))) {
 				throw new Conflict("This is already in the library.");
 			}
 		}
@@ -353,7 +357,7 @@ export class MediaRequestsService {
 		request.userId = user.id;
 		request.type = body.type;
 		request.source = detail.source;
-		request.externalId = body.externalId;
+		request.externalId = canonicalId;
 		request.title = detail.title.slice(0, 300);
 		request.year = detail.year;
 		request.poster = detail.poster;
@@ -485,6 +489,8 @@ export class MediaRequestsService {
 					throw new ArrError("This show has no TVDB id, which Sonarr needs.");
 				}
 				await client.addSeries(tvdbId, request.seasons, target);
+			} else if (request.type === "artist") {
+				await client.addArtist(request.title, target);
 			} else {
 				await client.addAlbum(request.title, request.artist, target);
 			}
