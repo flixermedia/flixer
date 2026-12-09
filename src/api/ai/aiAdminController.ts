@@ -36,6 +36,15 @@ export class AiAdminController {
 		return { accepted: true };
 	}
 
+	@Post("/models/download")
+	async downloadModel(@BodyParams("target") target: string, @HeaderParams("authorization") authorization?: string) {
+		await this.authService.requireAdmin(authorization);
+		if (target !== "radio_dj" && target !== "karaoke" && target !== "lyrics_sync" && target !== "recommender") {
+			throw new BadRequest("Invalid model target.");
+		}
+		return this.ai.downloadModel(target);
+	}
+
 	@Get("/recommendations")
 	async recommendations(@HeaderParams("authorization") authorization?: string) {
 		await this.authService.requireAdmin(authorization);
@@ -55,6 +64,12 @@ export class AiAdminController {
 	async clearKaraokeCache(@HeaderParams("authorization") authorization?: string) {
 		await this.authService.requireAdmin(authorization);
 		return this.ai.clearKaraokeCache();
+	}
+
+	@Post("/recommendations/clear")
+	async clearRecommendationsCache(@HeaderParams("authorization") authorization?: string) {
+		await this.authService.requireAdmin(authorization);
+		return this.ai.clearRecommendationsCache();
 	}
 
 	@Get("/gpu/status")

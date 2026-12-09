@@ -167,8 +167,8 @@ export class IndexerClient {
 	}
 
 	/** Fetches a person photo through the indexer, which downloads it once and serves it from its cache. */
-	async fetchPersonImage(id: string, photoUrl: string): Promise<{ data: Buffer; mime: string }> {
-		const body = Buffer.from(JSON.stringify({ id, url: photoUrl }));
+	async fetchPersonImage(id: string, photoUrl: string, refresh = false): Promise<{ data: Buffer; mime: string }> {
+		const body = Buffer.from(JSON.stringify({ id, url: photoUrl, ...(refresh ? { refresh: true } : {}) }));
 		const url = new URL(`${this.baseUrl()}/internal/people/image`);
 		let response: Response;
 		try {
@@ -188,6 +188,65 @@ export class IndexerClient {
 			data: Buffer.from(await response.arrayBuffer()),
 			mime: response.headers.get("content-type")?.split(";")[0].trim() ?? "image/jpeg",
 		};
+	}
+
+	/** Serves an already-cached person photo from flixer-indexer's providers/people cache. */
+	async getCachedPersonImage(id: string): Promise<{ data: Buffer; mime: string }> {
+		const url = new URL(`${this.baseUrl()}/internal/people/image/${encodeURIComponent(id)}`);
+		let response: Response;
+		try {
+			response = await fetch(url, {
+				method: "GET",
+				headers: signIndexerRequest("GET", url.pathname),
+				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+			});
+		} catch {
+			throw new Exception(503, "flixer-indexer is not reachable.");
+		}
+		if (!response.ok) {
+			throw new Exception(response.status === 404 ? 404 : 502, "The image could not be loaded.");
+		}
+		return {
+			data: Buffer.from(await response.arrayBuffer()),
+			mime: response.headers.get("content-type")?.split(";")[0].trim() ?? "image/jpeg",
+		};
+	}
+
+	/** Stores an admin-uploaded custom person photo in flixer-indexer's providers/people cache. */
+	async uploadPersonImage(id: string, buffer: Buffer): Promise<void> {
+		const url = new URL(`${this.baseUrl()}/internal/people/image/${encodeURIComponent(id)}`);
+		let response: Response;
+		try {
+			response = await fetch(url, {
+				method: "PUT",
+				headers: { ...signIndexerRequest("PUT", url.pathname, buffer), "content-type": "application/octet-stream" },
+				body: new Uint8Array(buffer),
+				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+			});
+		} catch {
+			throw new Exception(503, "flixer-indexer is not reachable.");
+		}
+		if (!response.ok) {
+			throw new Exception(response.status === 400 ? 400 : 502, "Could not store person image.");
+		}
+	}
+
+	/** Removes a cached person photo from flixer-indexer's providers/people cache. */
+	async deletePersonImage(id: string): Promise<void> {
+		const url = new URL(`${this.baseUrl()}/internal/people/image/${encodeURIComponent(id)}`);
+		let response: Response;
+		try {
+			response = await fetch(url, {
+				method: "DELETE",
+				headers: signIndexerRequest("DELETE", url.pathname),
+				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+			});
+		} catch {
+			throw new Exception(503, "flixer-indexer is not reachable.");
+		}
+		if (!response.ok && response.status !== 404) {
+			throw new Exception(502, "Could not delete person image.");
+		}
 	}
 
 	/** Looks up a person's biography through the indexer; resolves to null when none exists. */

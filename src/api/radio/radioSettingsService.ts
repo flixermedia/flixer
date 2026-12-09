@@ -1,4 +1,5 @@
 import { Inject, Injectable } from "@tsed/di";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { DataSource, In } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
 import { Setting } from "../../entities/setting.entity.js";
@@ -138,5 +139,39 @@ export class RadioSettingsService {
 			cacheAutoDeleteDays: Math.round(asNumber(map.get("radio_cache_auto_delete_days"), 30, 0, 3650)),
 			cacheAutoPruneEnabled: map.get("radio_cache_auto_prune_enabled") !== false,
 		};
+	}
+
+	async getOrCreateManualStreamKey(): Promise<string> {
+		const repo = this.dataSource.getRepository(Setting);
+		const row = await repo.findOneBy({ key: "radio_manual_stream_key" });
+		if (row && typeof row.value === "string" && row.value.trim().length >= 16) {
+			return row.value.trim();
+		}
+		return this.regenerateManualStreamKey();
+	}
+
+	async regenerateManualStreamKey(): Promise<string> {
+		const key = `flx_${randomBytes(18).toString("hex")}`;
+		const repo = this.dataSource.getRepository(Setting);
+		const existing = await repo.findOneBy({ key: "radio_manual_stream_key" });
+		if (existing) {
+			existing.value = key;
+			await repo.save(existing);
+		} else {
+			await repo.save(repo.create({ key: "radio_manual_stream_key", value: key, isPublic: false }));
+		}
+		return key;
+	}
+
+	async verifyManualStreamKey(candidate: string): Promise<boolean> {
+		const expected = await this.getOrCreateManualStreamKey();
+		const a = Buffer.from(candidate.trim());
+		const b = Buffer.from(expected);
+		return a.length === b.length && timingSafeEqual(a, b);
+	}
+
+	async getRtmpPublicUrl(): Promise<string> {
+		const row = await this.dataSource.getRepository(Setting).findOneBy({ key: "radio_rtmp_public_url" });
+		return typeof row?.value === "string" ? row.value.trim().replace(/\/+$/, "") : "";
 	}
 }

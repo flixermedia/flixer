@@ -41,6 +41,26 @@ export class FavoritesController {
 		return { ids: await this.favorites.ids(user.id) };
 	}
 
+	@Get("/people/ids")
+	async personIds(@HeaderParams("authorization") authorization?: string) {
+		const user = await this.authService.getAuthenticatedUser(authorization);
+		return { ids: await this.favorites.personIds(user.id) };
+	}
+
+	@Put("/people/:personId")
+	@Returns(204)
+	async addPerson(@PathParams("personId") id: string, @HeaderParams("authorization") authorization?: string) {
+		const user = await this.authService.getAuthenticatedUser(authorization);
+		await this.favorites.addPerson(user.id, itemId(id));
+	}
+
+	@Delete("/people/:personId")
+	@Returns(204)
+	async removePerson(@PathParams("personId") id: string, @HeaderParams("authorization") authorization?: string) {
+		const user = await this.authService.getAuthenticatedUser(authorization);
+		await this.favorites.removePerson(user.id, itemId(id));
+	}
+
 	@Put("/:itemId")
 	@Returns(204)
 	async add(@PathParams("itemId") id: string, @HeaderParams("authorization") authorization?: string) {

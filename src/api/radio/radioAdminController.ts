@@ -5,12 +5,17 @@ import { BodyParams, Context, HeaderParams, PathParams, QueryParams } from "@tse
 import { Delete, Get, Post, Put, Security } from "@tsed/schema";
 import { spawn } from "node:child_process";
 import { createReadStream } from "node:fs";
-import { DataSource } from "typeorm";
+import { DataSource, In } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { MediaItem } from "../../entities/mediaItem.entity.js";
+import { MediaLibrary } from "../../entities/mediaLibrary.entity.js";
+import { Playlist } from "../../entities/playlist.entity.js";
+import { PlaylistItem } from "../../entities/playlistItem.entity.js";
 import { RadioStation } from "../../entities/radioStation.entity.js";
 import { AuthService } from "../auth/authService.js";
 import { RadioAiClient } from "./radioAiClient.js";
 import { RadioBroadcastService } from "./radioBroadcastService.js";
+import { signRadioStreamToken } from "./radioController.js";
 import { RadioElevenLabsService } from "./radioElevenLabsService.js";
 import { RadioPosterService } from "./radioPosterService.js";
 import { RadioSettingsService } from "./radioSettingsService.js";
@@ -19,6 +24,7 @@ interface StationUpsertBody {
 	name?: string;
 	description?: string;
 	enabled?: boolean;
+	mode?: "auto" | "manual";
 	pauseWhenIdle?: boolean;
 	idleGraceSeconds?: number;
 	genres?: string[];
@@ -78,6 +84,7 @@ export class RadioAdminController {
 				name: name.slice(0, 120),
 				description: (body.description?.trim() || "Your AI-Curated Music Station").slice(0, 280),
 				enabled: body.enabled === true,
+				mode: body.mode === "manual" ? "manual" : "auto",
 				pauseWhenIdle: body.pauseWhenIdle !== false,
 				idleGraceSeconds: Math.min(300, Math.max(2, Math.round(body.idleGraceSeconds ?? 10))),
 				genres: cleanStringArray(body.genres),
@@ -117,6 +124,7 @@ export class RadioAdminController {
 		if (typeof body.name === "string" && body.name.trim()) existing.name = body.name.trim().slice(0, 120);
 		if (typeof body.description === "string") existing.description = (body.description.trim() || "Your AI-Curated Music Station").slice(0, 280);
 		if (typeof body.enabled === "boolean") existing.enabled = body.enabled;
+		if (body.mode === "manual" || body.mode === "auto") existing.mode = body.mode;
 		if (typeof body.pauseWhenIdle === "boolean") existing.pauseWhenIdle = body.pauseWhenIdle;
 		if (typeof body.idleGraceSeconds === "number") existing.idleGraceSeconds = Math.min(300, Math.max(2, Math.round(body.idleGraceSeconds)));
 		if (body.genres !== undefined) existing.genres = cleanStringArray(body.genres);
@@ -183,6 +191,318 @@ export class RadioAdminController {
 		station.posterPath = await this.posters.saveCustomPoster(station.id, buf, ext);
 		const saved = await repo.save(station);
 		return { posterUrl: `/api/radio/stations/${encodeURIComponent(saved.id)}/poster?v=${saved.updatedAt.getTime()}` };
+	}
+
+	@Get("/stations/:id/connect-info")
+	async getConnectInfo(@PathParams("id") id: string, @Context() ctx: PlatformContext, @HeaderParams("authorization") authorization?: string) {
+		await this.auth.requireAdmin(authorization);
+		if (!AuthService.isUuid(id)) throw new NotFound("Station not found.");
+		const station = await this.dataSource.getRepository(RadioStation).findOneBy({ id: id.toLowerCase() });
+		if (!station) throw new NotFound("Station not found.");
+
+		const [streamKey, rtmpPublicUrl] = await Promise.all([
+			this.settings.getOrCreateManualStreamKey(),
+			this.settings.getRtmpPublicUrl(),
+		]);
+		const hostHeader = (ctx.request.get("host") || "localhost").split(":")[0];
+		const baseRtmp = rtmpPublicUrl || `rtmp://${hostHeader}:8091`;
+		const rtmpUrl = `${baseRtmp}/live`;
+		const streamPath = `${station.id}?key=${streamKey}`;
+		return {
+			stationId: station.id,
+			stationName: station.name,
+			rtmpUrl,
+			streamKey,
+			streamPath,
+			fullRtmpUrl: `${rtmpUrl}/${streamPath}`,
+		};
+	}
+
+	@Post("/stream-key/regenerate")
+	async regenerateStreamKey(@HeaderParams("authorization") authorization?: string) {
+		await this.auth.requireAdmin(authorization);
+		const streamKey = await this.settings.regenerateManualStreamKey();
+		return { streamKey };
+	}
+
+	@Post("/stations/:id/dj-session")
+	async createDjSession(@PathParams("id") id: string, @HeaderParams("authorization") authorization?: string) {
+		const auth = await this.auth.requireAdminSession(authorization);
+		if (!AuthService.isUuid(id)) throw new NotFound("Station not found.");
+		return this.broadcast.getDjIngestSession(id.toLowerCase(), auth.user.id);
+	}
+
+	@Get("/dj/crates")
+	async listDjCrates(
+		@QueryParams("stationId") stationId?: string,
+		@HeaderParams("authorization") authorization?: string,
+	) {
+		await this.auth.requireAdmin(authorization);
+		const crates: Array<{ id: string; name: string; trackCount?: number }> = [];
+
+		if (stationId && AuthService.isUuid(stationId)) {
+			const station = await this.dataSource.getRepository(RadioStation).findOneBy({ id: stationId.toLowerCase() });
+			if (station && (station.libraryIds.length > 0 || station.genres.length > 0 || station.artists.length > 0)) {
+				crates.push({ id: `station:${station.id}`, name: `${station.name} Filter` });
+			}
+		}
+
+		const libraries = await this.dataSource.getRepository(MediaLibrary).find({
+			where: { type: In(["music", "mixed"]) },
+			order: { name: "ASC" },
+		});
+		if (libraries.length > 0) {
+			const countsRaw = (await this.dataSource.query(
+				`SELECT library_id, COUNT(*)::int AS cnt FROM media_items WHERE type = 'track' AND is_placeholder = false GROUP BY library_id`,
+			)) as Array<{ library_id: string; cnt: number }>;
+			const countMap = new Map(countsRaw.map((r) => [r.library_id, Number(r.cnt)]));
+			for (const lib of libraries) {
+				crates.push({
+					id: `lib:${lib.id}`,
+					name: lib.name,
+					trackCount: countMap.get(lib.id) ?? 0,
+				});
+			}
+		}
+
+		const playlists = await this.dataSource.getRepository(Playlist).find({ order: { updatedAt: "DESC" } });
+		if (playlists.length > 0) {
+			const plCounts = (await this.dataSource.query(
+				`SELECT pi.playlist_id, COUNT(*)::int AS cnt
+				 FROM playlist_items pi
+				 INNER JOIN media_items mi ON mi.id = pi.item_id AND mi.type = 'track' AND mi.is_placeholder = false
+				 GROUP BY pi.playlist_id`,
+			)) as Array<{ playlist_id: string; cnt: number }>;
+			const plMap = new Map(plCounts.map((r) => [r.playlist_id, Number(r.cnt)]));
+			for (const pl of playlists) {
+				const cnt = plMap.get(pl.id) ?? 0;
+				if (cnt > 0) {
+					crates.push({ id: `pl:${pl.id}`, name: pl.name, trackCount: cnt });
+				}
+			}
+		}
+
+		return { crates };
+	}
+
+	@Get("/dj/tracks")
+	async listDjTracks(
+		@QueryParams("crateId") crateId?: string,
+		@QueryParams("search") search?: string,
+		@QueryParams("limit", Number) limit?: number,
+		@QueryParams("offset", Number) offset?: number,
+		@HeaderParams("authorization") authorization?: string,
+	) {
+		const auth = await this.auth.requireAdminSession(authorization);
+		const safeLimit = Math.min(500, Math.max(1, Number.isFinite(limit) ? Number(limit) : 250));
+		const safeOffset = Math.max(0, Number.isFinite(offset) ? Number(offset) : 0);
+		const streamToken = signRadioStreamToken(auth.user.id);
+
+		const qb = this.dataSource
+			.getRepository(MediaItem)
+			.createQueryBuilder("item")
+			.select([
+				"item.id",
+				"item.parentId",
+				"item.libraryId",
+				"item.title",
+				"item.year",
+				"item.metadata",
+				"item.technical",
+				"item.images",
+			])
+			.where("item.type = :type", { type: "track" })
+			.andWhere("item.isPlaceholder = false");
+
+		let allowedGenres: Set<string> | null = null;
+		let allowedArtists: Set<string> | null = null;
+
+		if (crateId?.startsWith("lib:")) {
+			const libId = crateId.slice(4).toLowerCase();
+			if (AuthService.isUuid(libId)) {
+				qb.andWhere("item.libraryId = :libId", { libId });
+			}
+		} else if (crateId?.startsWith("pl:")) {
+			const plId = crateId.slice(3).toLowerCase();
+			if (AuthService.isUuid(plId)) {
+				qb.innerJoin(PlaylistItem, "pi", "pi.itemId = item.id AND pi.playlistId = :plId", { plId }).orderBy("pi.position", "ASC");
+			}
+		} else if (crateId?.startsWith("station:")) {
+			const stId = crateId.slice(8).toLowerCase();
+			if (AuthService.isUuid(stId)) {
+				const st = await this.dataSource.getRepository(RadioStation).findOneBy({ id: stId });
+				if (st) {
+					if (st.libraryIds.length > 0) {
+						qb.andWhere("item.libraryId IN (:...stLibs)", { stLibs: st.libraryIds });
+					}
+					if (st.genres.length > 0) {
+						allowedGenres = new Set(st.genres.map((g) => g.trim().toLowerCase()).filter(Boolean));
+					}
+					if (st.artists.length > 0) {
+						allowedArtists = new Set(st.artists.map((a) => a.trim().toLowerCase()).filter(Boolean));
+					}
+				}
+			}
+		}
+
+		const q = search?.trim();
+		if (q) {
+			qb.andWhere(
+				`(
+					item.title ILIKE :q
+					OR COALESCE(item.metadata->>'artist', '') ILIKE :q
+					OR COALESCE(item.metadata->>'albumArtist', '') ILIKE :q
+					OR COALESCE(item.metadata->>'album', '') ILIKE :q
+					OR EXISTS (
+						SELECT 1 FROM media_items album
+						WHERE album.id = item.parent_id AND (
+							album.title ILIKE :q
+							OR COALESCE(album.metadata->>'artist', '') ILIKE :q
+							OR COALESCE(album.metadata->>'albumArtist', '') ILIKE :q
+						)
+					)
+				)`,
+				{ q: `%${q}%` },
+			);
+		}
+
+		if (!crateId?.startsWith("pl:")) {
+			qb.orderBy("item.title", "ASC");
+		}
+
+		const [rows, totalCount] = await qb.skip(safeOffset).take(safeLimit).getManyAndCount();
+
+		// Batch-resolve parent Album & Grandparent Artist items for complete metadata & album cover fallback
+		const parentMap = new Map<string, MediaItem>();
+		const parentIds = Array.from(new Set(rows.map((r) => r.parentId).filter((id): id is string => Boolean(id))));
+		if (parentIds.length > 0) {
+			const parents = await this.dataSource.getRepository(MediaItem).findBy({ id: In(parentIds) });
+			for (const p of parents) parentMap.set(p.id, p);
+			const grandIds = Array.from(
+				new Set(parents.map((p) => p.parentId).filter((id): id is string => Boolean(id) && !parentMap.has(id))),
+			);
+			if (grandIds.length > 0) {
+				const grands = await this.dataSource.getRepository(MediaItem).findBy({ id: In(grandIds) });
+				for (const gp of grands) parentMap.set(gp.id, gp);
+			}
+		}
+
+		const readGenres = (m: Record<string, unknown> | null | undefined): string[] => {
+			if (!m) return [];
+			const out: string[] = [];
+			if (Array.isArray(m.genres)) {
+				for (const g of m.genres) if (typeof g === "string" && g.trim()) out.push(g.trim());
+			}
+			if (typeof m.genre === "string" && m.genre.trim()) out.push(m.genre.trim());
+			return out;
+		};
+
+		const tracks = [];
+		for (const row of rows) {
+			const meta = (row.metadata ?? {}) as Record<string, unknown>;
+			const tech = (row.technical ?? {}) as Record<string, unknown>;
+			const parent = row.parentId ? parentMap.get(row.parentId) : undefined;
+			const parentMeta = (parent?.metadata ?? {}) as Record<string, unknown>;
+			const grand = parent?.parentId ? parentMap.get(parent.parentId) : undefined;
+			const grandMeta = (grand?.metadata ?? {}) as Record<string, unknown>;
+
+			const genres = [
+				...readGenres(meta),
+				...readGenres(parentMeta),
+				...readGenres(grandMeta),
+			];
+			const artist =
+				(typeof meta.artist === "string" && meta.artist.trim()) ||
+				(typeof meta.albumArtist === "string" && meta.albumArtist.trim()) ||
+				(typeof parentMeta.artist === "string" && parentMeta.artist.trim()) ||
+				(typeof parentMeta.albumArtist === "string" && parentMeta.albumArtist.trim()) ||
+				grand?.title ||
+				"Unknown Artist";
+			const album =
+				(typeof meta.album === "string" && meta.album.trim()) ||
+				(parent?.type === "album" ? parent.title : "") ||
+				"";
+
+			if (allowedGenres && allowedGenres.size > 0 && !genres.some((g) => allowedGenres!.has(g.toLowerCase()))) {
+				continue;
+			}
+			if (allowedArtists && allowedArtists.size > 0 && !allowedArtists.has(artist.toLowerCase())) {
+				continue;
+			}
+
+			const durationSeconds =
+				typeof tech.durationMs === "number"
+					? Math.round(tech.durationMs / 1000)
+					: typeof tech.duration === "number"
+						? Math.round(tech.duration)
+						: typeof meta.duration === "number"
+							? Math.round(meta.duration)
+							: 0;
+
+			const bpmRaw = meta.bpm ?? tech.bpm;
+			const bpm =
+				typeof bpmRaw === "number" && bpmRaw > 0
+					? bpmRaw
+					: typeof bpmRaw === "string" && Number(bpmRaw) > 0
+						? Number(bpmRaw)
+						: null;
+
+			const keyRaw = meta.initialKey ?? meta.musicalKey ?? meta.key;
+			const musicalKey = typeof keyRaw === "string" && keyRaw.trim() ? keyRaw.trim() : null;
+
+			const hasDownloadedImage = (entry: MediaItem | undefined) =>
+				Boolean(
+					entry &&
+					Array.isArray(entry.images) &&
+					(entry.images as Array<Record<string, unknown>>).some((i) => typeof i?.path === "string" && i.path.length > 0),
+				);
+			const hasAnyImages = hasDownloadedImage(row) || hasDownloadedImage(parent) || hasDownloadedImage(grand);
+
+			tracks.push({
+				id: row.id,
+				title: row.title,
+				artist,
+				album,
+				genre: genres[0] ?? "",
+				durationSeconds,
+				bpm,
+				musicalKey,
+				coverUrl: hasAnyImages
+					? `/api/radio/tracks/${encodeURIComponent(row.id)}/cover?token=${encodeURIComponent(streamToken)}`
+					: null,
+			});
+		}
+
+		return {
+			tracks,
+			total: allowedGenres || allowedArtists ? tracks.length : totalCount,
+		};
+	}
+
+	@Post("/stations/:id/now-playing")
+	async updateManualNowPlaying(
+		@PathParams("id") id: string,
+		@BodyParams() body: { id?: string; title?: string; artist?: string | null; album?: string | null; year?: number | null; durationSeconds?: number | null; hasCover?: boolean } | null,
+		@HeaderParams("authorization") authorization?: string,
+	) {
+		await this.auth.requireAdmin(authorization);
+		if (!AuthService.isUuid(id)) throw new NotFound("Station not found.");
+		const title = body?.title?.trim();
+		await this.broadcast.updateManualNowPlaying(
+			id.toLowerCase(),
+			title
+				? {
+						id: body?.id,
+						title,
+						artist: body?.artist ?? null,
+						album: body?.album ?? null,
+						year: body?.year ?? null,
+						durationSeconds: body?.durationSeconds ?? null,
+						hasCover: Boolean(body?.hasCover),
+					}
+				: null,
+		);
+		return { ok: true };
 	}
 
 	@Post("/stations/:id/control")

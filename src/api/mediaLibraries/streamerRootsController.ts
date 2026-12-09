@@ -142,6 +142,16 @@ export class StreamerRootsController {
 		return { ok: true };
 	}
 
+	@Post("/radio/rtmp/auth")
+	async verifyRtmpPublish(
+		@BodyParams() body: { streamKey?: string; stationId?: string },
+		@HeaderParams("x-streamer-timestamp") timestamp?: string,
+		@HeaderParams("x-streamer-signature") signature?: string,
+	) {
+		this.verify(STREAMER_RADIO_CONTEXT, timestamp, signature);
+		return this.radio.verifyRtmpPublish(body?.streamKey ?? "", body?.stationId ?? "");
+	}
+
 	private verify(context: string, timestamp?: string, signature?: string): void {
 		const secret = appConfig().get("appSecret") ?? "";
 		const issuedAt = Number(timestamp);

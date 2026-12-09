@@ -102,6 +102,7 @@ rules:
 - Keep controllers thin; move business logic to services.
 - Keep serialization/validation consistent using Json Mapper and class annotations.
 - Update or add unit/integration tests near changed files.
+- **Live connections must use WebSockets**: never use HTTP polling (`setInterval` / repeated `GET` loops) for live status, progress, logs, or real-time updates. Expose a WebSocket endpoint (e.g., following `AiGpuSocketServer` / `LiveSocketServer` patterns) and push updates over it.
 - When adding routes, include types, status codes, and example responses; update OpenAPI annotations when applicable.
 - Do not change package manager or framework choices.
 

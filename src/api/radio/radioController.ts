@@ -13,13 +13,15 @@ import { MediaItem } from "../../entities/mediaItem.entity.js";
 import { MediaSearchLyrics } from "../../entities/mediaSearch.entity.js";
 import { RadioStation } from "../../entities/radioStation.entity.js";
 import { AuthService } from "../auth/authService.js";
+import { AdminMediaService } from "../media/adminMediaService.js";
+import { imageCacheResponse } from "../media/imageCacheResponse.js";
 import { MediaRootsService, parseRelativePath } from "../mediaLibraries/mediaRootsService.js";
 import { RadioBroadcastService } from "./radioBroadcastService.js";
 import { RadioPosterService } from "./radioPosterService.js";
 
 const STREAM_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
 
-function signRadioStreamToken(userId: string): string {
+export function signRadioStreamToken(userId: string): string {
 	const secret = appConfig().get("appSecret") || "flixer-radio-fallback";
 	const exp = Date.now() + STREAM_TOKEN_TTL_MS;
 	const payload = Buffer.from(JSON.stringify({ u: userId, e: exp })).toString("base64url");
@@ -56,6 +58,7 @@ export class RadioController {
 		private readonly broadcast: RadioBroadcastService,
 		private readonly posters: RadioPosterService,
 		private readonly roots: MediaRootsService,
+		private readonly media: AdminMediaService,
 	) {}
 
 	@Get("/stations")
@@ -66,13 +69,18 @@ export class RadioController {
 			where: { enabled: true },
 			order: { createdAt: "ASC" },
 		});
+		const visibleStations = stations.filter((s) => {
+			if (s.mode !== "manual") return true;
+			return this.broadcast.getNowPlaying(s.id, s.name, s.description).isLive;
+		});
 		const streamToken = signRadioStreamToken(user.id);
 		return {
 			streamToken,
-			stations: stations.map((s) => ({
+			stations: visibleStations.map((s) => ({
 				id: s.id,
 				name: s.name,
 				description: s.description,
+				mode: s.mode,
 				genres: s.genres,
 				artists: s.artists,
 				pauseWhenIdle: s.pauseWhenIdle,
@@ -113,9 +121,70 @@ export class RadioController {
 		if (!station || !station.enabled) {
 			throw new ServiceUnavailable("This radio station is currently disabled.");
 		}
+		if (station.mode === "manual" && !this.broadcast.getNowPlaying(station.id, station.name, station.description).isLive) {
+			throw new ServiceUnavailable("This manual radio station is currently offline.");
+		}
 		const streamUrl = await this.broadcast.getStreamerStreamUrl(station.id, userId);
 		ctx.response.setHeader("Cache-Control", "no-store");
 		ctx.response.redirect(302, streamUrl);
+	}
+
+	@Get("/tracks/:trackId/cover")
+	async getTrackCover(
+		@PathParams("trackId") trackId: string,
+		@Context() ctx: PlatformContext,
+		@QueryParams("token") token?: string,
+		@QueryParams("w", Number) width?: number,
+		@HeaderParams("authorization") authorization?: string,
+		@HeaderParams("if-none-match") validator?: string,
+	) {
+		await this.verifyStreamAuth(token, authorization);
+		if (!AuthService.isUuid(trackId)) throw new NotFound("Cover not found.");
+		const id = trackId.toLowerCase();
+		const repo = this.dataSource.getRepository(MediaItem);
+		const item = await repo.findOneBy({ id });
+		if (!item) throw new NotFound("Cover not found.");
+
+		const candidates: Array<{ id: string; index: number }> = [];
+		const pushItem = (entry: MediaItem | null | undefined) => {
+			if (!entry) return;
+			const imgs = Array.isArray(entry.images) ? (entry.images as Array<Record<string, unknown>>) : [];
+			const hasPath = (i: Record<string, unknown> | undefined) => typeof i?.path === "string" && i.path.length > 0;
+			const posterIdx = imgs.findIndex((i) => i?.type === "poster" && hasPath(i));
+			if (posterIdx !== -1) {
+				candidates.push({ id: entry.id, index: posterIdx });
+				return;
+			}
+			const thumbIdx = imgs.findIndex((i) => i?.type === "thumb" && hasPath(i));
+			if (thumbIdx !== -1) {
+				candidates.push({ id: entry.id, index: thumbIdx });
+				return;
+			}
+			const anyIdx = imgs.findIndex((i) => hasPath(i));
+			if (anyIdx !== -1) {
+				candidates.push({ id: entry.id, index: anyIdx });
+			}
+		};
+
+		pushItem(item);
+		if (item.parentId) {
+			const parent = await repo.findOneBy({ id: item.parentId });
+			pushItem(parent);
+			if (parent?.parentId) {
+				const grand = await repo.findOneBy({ id: parent.parentId });
+				pushItem(grand);
+			}
+		}
+
+		for (const candidate of candidates) {
+			try {
+				const img = await this.media.image(candidate.id, candidate.index, width || 240);
+				return imageCacheResponse(ctx, img, "private, max-age=300", undefined, validator);
+			} catch {
+				// Try next parent candidate
+			}
+		}
+		throw new NotFound("Cover not found.");
 	}
 
 	@Get("/tracks/:trackId/lyrics")

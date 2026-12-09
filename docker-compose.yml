@@ -371,7 +371,7 @@ services:
             - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/advertisements:/data/advertisements
             - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/plugins:/data/plugins
             - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/nginx:/data/nginx
-            - ${PROJECT_DIR:-${PWD}}:${PROJECT_DIR:-${PWD}}:ro
+            - ${PROJECT_DIR:-${PWD}}:${PROJECT_DIR:-${PWD}}
             - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/updater-state:/state
             - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/backups:/data/backups
         expose:

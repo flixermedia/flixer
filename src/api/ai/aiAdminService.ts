@@ -15,8 +15,24 @@ const AI_SETTING_KEYS = {
 	karaokeEnabled: "ai_karaoke_enabled",
 	karaokeModel: "ai_karaoke_model",
 	karaokeCacheMaxGb: "ai_karaoke_cache_max_gb",
+	computeMode: "ai_compute_mode",
+	gpuDeviceIndex: "ai_gpu_device_index",
+	cpuThreads: "ai_cpu_threads",
+	cudaVersion: "ai_cuda_version",
+	karaokeStemFormat: "ai_karaoke_stem_format",
+	karaokeIdleUnloadSeconds: "ai_karaoke_idle_unload_seconds",
+	lyricsSyncEnabled: "ai_lyrics_sync_enabled",
+	lyricsSyncModel: "ai_lyrics_sync_model",
+	lyricsSyncComputeType: "ai_lyrics_sync_compute_type",
+	lyricsSyncIdleUnloadSeconds: "ai_lyrics_sync_idle_unload_seconds",
+	radioDjIdleUnloadSeconds: "ai_radio_dj_idle_unload_seconds",
 } as const;
 const PROFILE_NAMES = ["auto", "classic", "micro", "mini"] as const;
+const COMPUTE_MODES = ["auto", "gpu", "cpu"] as const;
+const CUDA_VERSIONS = ["auto", "cu121", "cu124", "cu126", "cu128", "latest"] as const;
+const KARAOKE_STEM_FORMATS = ["opus", "m4a", "mp3"] as const;
+const LYRICS_SYNC_MODELS = ["tiny", "base", "small", "medium", "large-v3"] as const;
+const LYRICS_SYNC_COMPUTE_TYPES = ["auto", "float16", "int8"] as const;
 const DEFAULT_KARAOKE_MODEL = "UVR-MDX-NET-Inst_HQ_3.onnx";
 
 export interface AiAdminConfiguration {
@@ -27,10 +43,35 @@ export interface AiAdminConfiguration {
 	karaokeEnabled: boolean;
 	karaokeModel: string;
 	karaokeCacheMaxGb: number;
+	karaokeStemFormat: (typeof KARAOKE_STEM_FORMATS)[number];
+	karaokeIdleUnloadSeconds: number;
+	lyricsSyncEnabled: boolean;
+	lyricsSyncModel: (typeof LYRICS_SYNC_MODELS)[number];
+	lyricsSyncComputeType: (typeof LYRICS_SYNC_COMPUTE_TYPES)[number];
+	lyricsSyncIdleUnloadSeconds: number;
+	radioDjIdleUnloadSeconds: number;
+	computeMode: (typeof COMPUTE_MODES)[number];
+	gpuDeviceIndex: number | null;
+	cpuThreads: number;
+	cudaVersion: (typeof CUDA_VERSIONS)[number];
+}
+
+export interface AiGpuDeviceInfo {
+	index: number;
+	name: string;
+	memoryMb: number | null;
 }
 
 export interface AiGpuStatus {
 	gpuDetected: boolean;
+	gpus?: AiGpuDeviceInfo[];
+	cpuCores?: number;
+	driverCudaVersion?: string | null;
+	cudaVersion?: (typeof CUDA_VERSIONS)[number];
+	installedCudaVersion?: string | null;
+	computeMode?: (typeof COMPUTE_MODES)[number];
+	gpuDeviceIndex?: number | null;
+	cpuThreads?: number;
 	installed: boolean;
 	aiAllowed: boolean;
 	status: "not_needed" | "not_installed" | "installing" | "ready" | "failed";
@@ -57,6 +98,17 @@ export class AiAdminService {
 		const karaokeEnabled = values.get(AI_SETTING_KEYS.karaokeEnabled);
 		const karaokeModel = values.get(AI_SETTING_KEYS.karaokeModel);
 		const karaokeCacheMaxGb = values.get(AI_SETTING_KEYS.karaokeCacheMaxGb);
+		const computeMode = values.get(AI_SETTING_KEYS.computeMode);
+		const gpuDeviceIndex = values.get(AI_SETTING_KEYS.gpuDeviceIndex);
+		const cpuThreads = values.get(AI_SETTING_KEYS.cpuThreads);
+		const cudaVersion = values.get(AI_SETTING_KEYS.cudaVersion);
+		const karaokeStemFormat = values.get(AI_SETTING_KEYS.karaokeStemFormat);
+		const karaokeIdleUnloadSeconds = values.get(AI_SETTING_KEYS.karaokeIdleUnloadSeconds);
+		const lyricsSyncEnabled = values.get(AI_SETTING_KEYS.lyricsSyncEnabled);
+		const lyricsSyncModel = values.get(AI_SETTING_KEYS.lyricsSyncModel);
+		const lyricsSyncComputeType = values.get(AI_SETTING_KEYS.lyricsSyncComputeType);
+		const lyricsSyncIdleUnloadSeconds = values.get(AI_SETTING_KEYS.lyricsSyncIdleUnloadSeconds);
+		const radioDjIdleUnloadSeconds = values.get(AI_SETTING_KEYS.radioDjIdleUnloadSeconds);
 		return {
 			enabled: enabled === true,
 			profile: typeof profile === "string" && PROFILE_NAMES.includes(profile as AiAdminConfiguration["profile"]) ? (profile as AiAdminConfiguration["profile"]) : "auto",
@@ -65,6 +117,17 @@ export class AiAdminService {
 			karaokeEnabled: karaokeEnabled !== false,
 			karaokeModel: typeof karaokeModel === "string" && karaokeModel.trim() ? karaokeModel.trim() : DEFAULT_KARAOKE_MODEL,
 			karaokeCacheMaxGb: typeof karaokeCacheMaxGb === "number" && Number.isFinite(karaokeCacheMaxGb) && karaokeCacheMaxGb >= 1 && karaokeCacheMaxGb <= 500 ? karaokeCacheMaxGb : 10,
+			karaokeStemFormat: typeof karaokeStemFormat === "string" && KARAOKE_STEM_FORMATS.includes(karaokeStemFormat as AiAdminConfiguration["karaokeStemFormat"]) ? (karaokeStemFormat as AiAdminConfiguration["karaokeStemFormat"]) : "opus",
+			karaokeIdleUnloadSeconds: typeof karaokeIdleUnloadSeconds === "number" && Number.isInteger(karaokeIdleUnloadSeconds) && karaokeIdleUnloadSeconds >= 0 && karaokeIdleUnloadSeconds <= 86400 ? karaokeIdleUnloadSeconds : 0,
+			lyricsSyncEnabled: lyricsSyncEnabled !== false,
+			lyricsSyncModel: typeof lyricsSyncModel === "string" && LYRICS_SYNC_MODELS.includes(lyricsSyncModel as AiAdminConfiguration["lyricsSyncModel"]) ? (lyricsSyncModel as AiAdminConfiguration["lyricsSyncModel"]) : "base",
+			lyricsSyncComputeType: typeof lyricsSyncComputeType === "string" && LYRICS_SYNC_COMPUTE_TYPES.includes(lyricsSyncComputeType as AiAdminConfiguration["lyricsSyncComputeType"]) ? (lyricsSyncComputeType as AiAdminConfiguration["lyricsSyncComputeType"]) : "auto",
+			lyricsSyncIdleUnloadSeconds: typeof lyricsSyncIdleUnloadSeconds === "number" && Number.isInteger(lyricsSyncIdleUnloadSeconds) && lyricsSyncIdleUnloadSeconds >= 0 && lyricsSyncIdleUnloadSeconds <= 86400 ? lyricsSyncIdleUnloadSeconds : 0,
+			radioDjIdleUnloadSeconds: typeof radioDjIdleUnloadSeconds === "number" && Number.isInteger(radioDjIdleUnloadSeconds) && radioDjIdleUnloadSeconds >= 0 && radioDjIdleUnloadSeconds <= 86400 ? radioDjIdleUnloadSeconds : 300,
+			computeMode: typeof computeMode === "string" && COMPUTE_MODES.includes(computeMode as AiAdminConfiguration["computeMode"]) ? (computeMode as AiAdminConfiguration["computeMode"]) : "auto",
+			gpuDeviceIndex: typeof gpuDeviceIndex === "number" && Number.isInteger(gpuDeviceIndex) && gpuDeviceIndex >= 0 ? gpuDeviceIndex : null,
+			cpuThreads: typeof cpuThreads === "number" && Number.isInteger(cpuThreads) && cpuThreads >= 0 && cpuThreads <= 512 ? cpuThreads : 0,
+			cudaVersion: typeof cudaVersion === "string" && CUDA_VERSIONS.includes(cudaVersion as AiAdminConfiguration["cudaVersion"]) ? (cudaVersion as AiAdminConfiguration["cudaVersion"]) : "auto",
 		};
 	}
 
@@ -81,17 +144,27 @@ export class AiAdminService {
 			karaokeEnabled: typeof request.karaokeEnabled === "boolean" ? request.karaokeEnabled : current.karaokeEnabled,
 			karaokeModel: typeof request.karaokeModel === "string" && request.karaokeModel.trim() ? request.karaokeModel.trim() : current.karaokeModel,
 			karaokeCacheMaxGb: typeof request.karaokeCacheMaxGb === "number" && Number.isFinite(request.karaokeCacheMaxGb) && request.karaokeCacheMaxGb >= 1 && request.karaokeCacheMaxGb <= 500 ? request.karaokeCacheMaxGb : current.karaokeCacheMaxGb,
+			karaokeStemFormat: request.karaokeStemFormat && KARAOKE_STEM_FORMATS.includes(request.karaokeStemFormat) ? request.karaokeStemFormat : current.karaokeStemFormat,
+			karaokeIdleUnloadSeconds: typeof request.karaokeIdleUnloadSeconds === "number" && Number.isInteger(request.karaokeIdleUnloadSeconds) && request.karaokeIdleUnloadSeconds >= 0 && request.karaokeIdleUnloadSeconds <= 86400 ? request.karaokeIdleUnloadSeconds : current.karaokeIdleUnloadSeconds,
+			lyricsSyncEnabled: typeof request.lyricsSyncEnabled === "boolean" ? request.lyricsSyncEnabled : current.lyricsSyncEnabled,
+			lyricsSyncModel: request.lyricsSyncModel && LYRICS_SYNC_MODELS.includes(request.lyricsSyncModel) ? request.lyricsSyncModel : current.lyricsSyncModel,
+			lyricsSyncComputeType: request.lyricsSyncComputeType && LYRICS_SYNC_COMPUTE_TYPES.includes(request.lyricsSyncComputeType) ? request.lyricsSyncComputeType : current.lyricsSyncComputeType,
+			lyricsSyncIdleUnloadSeconds: typeof request.lyricsSyncIdleUnloadSeconds === "number" && Number.isInteger(request.lyricsSyncIdleUnloadSeconds) && request.lyricsSyncIdleUnloadSeconds >= 0 && request.lyricsSyncIdleUnloadSeconds <= 86400 ? request.lyricsSyncIdleUnloadSeconds : current.lyricsSyncIdleUnloadSeconds,
+			radioDjIdleUnloadSeconds: typeof request.radioDjIdleUnloadSeconds === "number" && Number.isInteger(request.radioDjIdleUnloadSeconds) && request.radioDjIdleUnloadSeconds >= 0 && request.radioDjIdleUnloadSeconds <= 86400 ? request.radioDjIdleUnloadSeconds : current.radioDjIdleUnloadSeconds,
+			computeMode: request.computeMode && COMPUTE_MODES.includes(request.computeMode) ? request.computeMode : current.computeMode,
+			gpuDeviceIndex: request.gpuDeviceIndex === null ? null : typeof request.gpuDeviceIndex === "number" && Number.isInteger(request.gpuDeviceIndex) && request.gpuDeviceIndex >= 0 ? request.gpuDeviceIndex : current.gpuDeviceIndex,
+			cpuThreads: typeof request.cpuThreads === "number" && Number.isInteger(request.cpuThreads) && request.cpuThreads >= 0 && request.cpuThreads <= 512 ? request.cpuThreads : current.cpuThreads,
+			cudaVersion: request.cudaVersion && CUDA_VERSIONS.includes(request.cudaVersion) ? request.cudaVersion : current.cudaVersion,
 		};
 		await this.dataSource.transaction(async (manager) => {
 			const repository = manager.getRepository(Setting);
 			for (const [field, key] of Object.entries(AI_SETTING_KEYS) as Array<[keyof AiAdminConfiguration, string]>) {
 				let setting = await repository.findOneBy({ key });
 				if (!setting) {
-					if (field === "karaokeEnabled" || field === "karaokeModel" || field === "karaokeCacheMaxGb") {
-						setting = Object.assign(new Setting(), { key, value: next[field], isPublic: false });
-					} else {
+					if (field === "enabled" || field === "profile" || field === "allowDownloads" || field === "cacheRefreshIntervalMinutes") {
 						throw new Error(`The ${key} setting is missing. Restart Flixer to synchronize settings.`);
 					}
+					setting = Object.assign(new Setting(), { key, value: next[field], isPublic: false });
 				}
 				setting.value = next[field];
 				await repository.save(setting);
@@ -123,6 +196,17 @@ export class AiAdminService {
 				karaoke_enabled: configuration.karaokeEnabled,
 				karaoke_model: configuration.karaokeModel,
 				karaoke_cache_max_gb: configuration.karaokeCacheMaxGb,
+				karaoke_stem_format: configuration.karaokeStemFormat,
+				karaoke_idle_unload_seconds: configuration.karaokeIdleUnloadSeconds,
+				lyrics_sync_enabled: configuration.lyricsSyncEnabled,
+				lyrics_sync_model: configuration.lyricsSyncModel,
+				lyrics_sync_compute_type: configuration.lyricsSyncComputeType,
+				lyrics_sync_idle_unload_seconds: configuration.lyricsSyncIdleUnloadSeconds,
+				radio_dj_idle_unload_seconds: configuration.radioDjIdleUnloadSeconds,
+				compute_mode: configuration.computeMode,
+				gpu_device_index: configuration.gpuDeviceIndex,
+				cpu_threads: configuration.cpuThreads,
+				cuda_version: configuration.cudaVersion,
 			});
 			return { applied: true, configuration };
 		} catch (error) {
@@ -136,6 +220,10 @@ export class AiAdminService {
 			throw new BadRequest("Enable AI recommendations before retrying the model.");
 		}
 		await this.callAi("/admin/retry", {});
+	}
+
+	async downloadModel(target: "radio_dj" | "karaoke" | "lyrics_sync" | "recommender"): Promise<{ accepted: boolean; target: string }> {
+		return this.callAi<{ accepted: boolean; target: string }>("/admin/models/download", { target }, 180_000);
 	}
 
 	async forceRefreshRecommendations(userId: string): Promise<{ items: Array<{ id: string; score: number; reason?: string | null }> }> {
@@ -157,6 +245,10 @@ export class AiAdminService {
 		return this.callAi<AiGpuStatus>("/admin/gpu/install", {}, 30_000);
 	}
 
+	async clearRecommendationsCache(): Promise<{ cleared: boolean }> {
+		return this.callAi<{ cleared: boolean }>("/admin/recommendations/clear", {}, 30_000);
+	}
+
 	async clearKaraokeCache(): Promise<{ cleared: boolean; removedTracks: number }> {
 		const baseUrl = appConfig().get("aiUrl") || "http://ai:8094";
 		const secret = appConfig().get("appSecret");
@@ -172,7 +264,9 @@ export class AiAdminService {
 			throw new ServiceUnavailable("The AI service could not be reached.");
 		});
 		if (!response.ok) {
-			throw new ServiceUnavailable(`The AI service returned HTTP ${response.status}.`);
+			const payload = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+			const detail = typeof payload?.detail === "string" && payload.detail.trim() ? ` ${payload.detail.trim()}` : "";
+			throw new ServiceUnavailable(`The AI service returned HTTP ${response.status}.${detail}`);
 		}
 		return (await response.json()) as { cleared: boolean; removedTracks: number };
 	}
@@ -209,7 +303,9 @@ export class AiAdminService {
 			throw new ServiceUnavailable("The AI service could not be reached.");
 		}
 		if (!response.ok) {
-			throw new ServiceUnavailable(`The AI service returned HTTP ${response.status}.`);
+			const payload = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+			const detail = typeof payload?.detail === "string" && payload.detail.trim() ? ` ${payload.detail.trim()}` : "";
+			throw new ServiceUnavailable(`The AI service returned HTTP ${response.status}.${detail}`);
 		}
 		if (response.status === 204) return undefined as T;
 		try {

@@ -77,4 +77,5 @@ export { PaymentsFederationController } from "./api/buddies/paymentsFederationCo
 export { SocialFederationController } from "./api/social/socialFederationController.js";
 export { RadioController } from "./api/radio/radioController.js";
 export { RadioAdminController } from "./api/radio/radioAdminController.js";
+export { DjController } from "./api/radio/djController.js";
 export { RadioGateway } from "./api/radio/radioSocketServer.js";

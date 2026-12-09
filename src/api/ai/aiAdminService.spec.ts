@@ -53,8 +53,19 @@ describe("AiAdminService", () => {
 			karaokeEnabled: true,
 			karaokeModel: "UVR-MDX-NET-Inst_HQ_3.onnx",
 			karaokeCacheMaxGb: 10,
+			karaokeStemFormat: "opus",
+			karaokeIdleUnloadSeconds: 0,
+			lyricsSyncEnabled: true,
+			lyricsSyncModel: "base",
+			lyricsSyncComputeType: "auto",
+			lyricsSyncIdleUnloadSeconds: 0,
+			radioDjIdleUnloadSeconds: 300,
+			computeMode: "auto",
+			gpuDeviceIndex: null,
+			cpuThreads: 0,
+			cudaVersion: "auto",
 		});
-		expect(repository.save).toHaveBeenCalledTimes(7);
+		expect(repository.save).toHaveBeenCalledTimes(18);
 
 		await expect(
 			service.saveConfiguration({
@@ -106,6 +117,17 @@ describe("AiAdminService", () => {
 			karaoke_enabled: true,
 			karaoke_model: "UVR-MDX-NET-Inst_HQ_3.onnx",
 			karaoke_cache_max_gb: 10,
+			karaoke_stem_format: "opus",
+			karaoke_idle_unload_seconds: 0,
+			lyrics_sync_enabled: true,
+			lyrics_sync_model: "base",
+			lyrics_sync_compute_type: "auto",
+			lyrics_sync_idle_unload_seconds: 0,
+			radio_dj_idle_unload_seconds: 300,
+			compute_mode: "auto",
+			gpu_device_index: null,
+			cpu_threads: 0,
+			cuda_version: "auto",
 		});
 
 		await expect(

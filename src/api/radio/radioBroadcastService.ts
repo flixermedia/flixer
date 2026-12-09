@@ -21,6 +21,7 @@ import { RadioSettingsService, type RadioConfig, type RadioDjPersona } from "./r
 const execFileAsync = promisify(execFile);
 const STREAM_TOKEN_TTL_SECONDS = 4 * 60 * 60;
 const DJ_AUDIO_TTL_MS = 10 * 60 * 1000;
+const MANUAL_DISCONNECT_GRACE_MS = 10 * 1000;
 
 export interface StreamerNextTrack {
 	id: string;
@@ -52,14 +53,25 @@ export interface StreamerNextInstruction {
 }
 
 export interface StreamerRadioEvent {
-	type: "track-started" | "dj-started" | "dj-ended" | "listeners" | "stopped";
+	type: "track-started" | "dj-started" | "dj-ended" | "listeners" | "stopped" | "ingest-started" | "ingest-stopped";
 	listenerCount?: number;
+}
+
+export interface ManualTrackMetadata {
+	id?: string;
+	title: string;
+	artist?: string | null;
+	album?: string | null;
+	year?: number | null;
+	durationSeconds?: number | null;
+	hasCover?: boolean;
 }
 
 export interface RadioNowPlaying {
 	stationId: string;
 	stationName: string;
 	stationTagline: string;
+	mode?: "auto" | "manual";
 	isLive: boolean;
 	listenerCount: number;
 	djSpeaking: boolean;
@@ -94,7 +106,11 @@ interface PendingTransition {
 
 interface StationRuntime {
 	stationId: string;
+	mode: "auto" | "manual";
 	running: boolean;
+	ingestActive: boolean;
+	manualGraceTimer: NodeJS.Timeout | null;
+	manualTrack: ManualTrackMetadata | null;
 	listenerCount: number;
 	forceDjBreak: boolean;
 	pendingSeekTailSeconds: number | null;
@@ -115,7 +131,11 @@ interface StationRuntime {
 function createRuntime(stationId: string, name = "Flixer Radio", tagline = "Your AI-Curated Music Station"): StationRuntime {
 	return {
 		stationId,
+		mode: "auto",
 		running: false,
+		ingestActive: false,
+		manualGraceTimer: null,
+		manualTrack: null,
 		listenerCount: 0,
 		forceDjBreak: false,
 		pendingSeekTailSeconds: null,
@@ -188,8 +208,13 @@ export class RadioBroadcastService {
 		const stations = await this.dataSource.getRepository(RadioStation).find();
 		for (const station of stations) {
 			const rt = this.getOrCreateRuntime(station.id, station.name, station.description);
+			rt.mode = station.mode === "manual" ? "manual" : "auto";
 			if (!station.enabled) {
 				if (rt.running) this.stopNow(station.id);
+				continue;
+			}
+			if (rt.mode === "manual") {
+				// Manual stations only broadcast when an admin connects via RTMP or Flixer DJ.
 				continue;
 			}
 			if (!station.pauseWhenIdle && !rt.running) {
@@ -244,6 +269,7 @@ export class RadioBroadcastService {
 				stationId,
 				stationName: fallbackName,
 				stationTagline: fallbackTagline,
+				mode: "auto",
 				isLive: false,
 				listenerCount: 0,
 				djSpeaking: false,
@@ -253,27 +279,39 @@ export class RadioBroadcastService {
 				track: null,
 			};
 		}
+		const track = rt.currentTrack
+			? {
+					id: rt.currentTrack.dto.id,
+					title: rt.currentTrack.dto.title,
+					artist: rt.currentTrack.dto.artist ?? null,
+					album: rt.currentTrack.dto.album ?? null,
+					year: rt.currentTrack.dto.year ?? null,
+					durationSeconds: rt.currentTrack.dto.duration_seconds ?? null,
+					hasCover: rt.currentTrack.hasCover,
+				}
+			: rt.manualTrack
+				? {
+						id: rt.manualTrack.id || "manual",
+						title: rt.manualTrack.title,
+						artist: rt.manualTrack.artist ?? null,
+						album: rt.manualTrack.album ?? null,
+						year: rt.manualTrack.year ?? null,
+						durationSeconds: rt.manualTrack.durationSeconds ?? null,
+						hasCover: Boolean(rt.manualTrack.hasCover),
+					}
+				: null;
 		return {
 			stationId: rt.stationId,
 			stationName: rt.stationName,
 			stationTagline: rt.stationTagline,
+			mode: rt.mode,
 			isLive: rt.running,
 			listenerCount: rt.listenerCount,
 			djSpeaking: rt.djSpeaking,
 			djTranscript: rt.djTranscript,
 			djGenerator: rt.djGenerator,
 			startedAt: rt.trackStartedAt,
-			track: rt.currentTrack
-				? {
-						id: rt.currentTrack.dto.id,
-						title: rt.currentTrack.dto.title,
-						artist: rt.currentTrack.dto.artist ?? null,
-						album: rt.currentTrack.dto.album ?? null,
-						year: rt.currentTrack.dto.year ?? null,
-						durationSeconds: rt.currentTrack.dto.duration_seconds ?? null,
-						hasCover: rt.currentTrack.hasCover,
-					}
-				: null,
+			track,
 		};
 	}
 
@@ -345,7 +383,7 @@ export class RadioBroadcastService {
 			this.dataSource.getRepository(RadioStation).findOneBy({ id: stationId }),
 			this.settings.getConfig(),
 		]);
-		if (!station || !station.enabled || (station.pauseWhenIdle && listenerCount === 0)) {
+		if (!station || !station.enabled || station.mode === "manual" || (station.pauseWhenIdle && listenerCount === 0)) {
 			const rt = this.runtimes.get(stationId);
 			if (rt) {
 				rt.pendingTransition = null;
@@ -463,11 +501,41 @@ export class RadioBroadcastService {
 	async handleStreamerEvent(stationId: string, event: StreamerRadioEvent): Promise<void> {
 		const station = await this.dataSource.getRepository(RadioStation).findOneBy({ id: stationId }).catch(() => null);
 		const rt = this.getOrCreateRuntime(stationId, station?.name, station?.description);
+		if (station) {
+			rt.mode = station.mode === "manual" ? "manual" : "auto";
+		}
 		if (typeof event.listenerCount === "number" && event.listenerCount >= 0) {
 			rt.listenerCount = event.listenerCount;
 		}
 
 		switch (event.type) {
+			case "ingest-started": {
+				if (rt.manualGraceTimer) {
+					clearTimeout(rt.manualGraceTimer);
+					rt.manualGraceTimer = null;
+				}
+				rt.ingestActive = true;
+				rt.running = true;
+				rt.trackStartedAt = rt.trackStartedAt || new Date().toISOString();
+				break;
+			}
+			case "ingest-stopped": {
+				rt.ingestActive = false;
+				if (!rt.manualGraceTimer) {
+					rt.manualGraceTimer = setTimeout(() => {
+						rt.manualGraceTimer = null;
+						if (!rt.ingestActive) {
+							rt.running = false;
+							rt.listenerCount = 0;
+							rt.manualTrack = null;
+							rt.trackStartedAt = null;
+							this.emitState(rt);
+						}
+					}, MANUAL_DISCONNECT_GRACE_MS);
+					rt.manualGraceTimer.unref?.();
+				}
+				break;
+			}
 			case "track-started": {
 				if (rt.pendingTransition) {
 					if (rt.currentTrack && rt.currentTrack.dto.id !== rt.pendingTransition.track.dto.id) {
@@ -496,9 +564,15 @@ export class RadioBroadcastService {
 				break;
 			}
 			case "stopped": {
+				if (rt.manualGraceTimer) {
+					clearTimeout(rt.manualGraceTimer);
+					rt.manualGraceTimer = null;
+				}
+				rt.ingestActive = false;
 				rt.running = false;
 				rt.listenerCount = 0;
 				rt.currentTrack = null;
+				rt.manualTrack = null;
 				rt.pendingTransition = null;
 				rt.activeGenre = null;
 				rt.genreStartedAt = 0;
@@ -510,6 +584,93 @@ export class RadioBroadcastService {
 		}
 
 		this.emitState(rt);
+	}
+
+	async updateManualNowPlaying(stationId: string, metadata: ManualTrackMetadata | null): Promise<void> {
+		const station = await this.dataSource.getRepository(RadioStation).findOneBy({ id: stationId }).catch(() => null);
+		const rt = this.getOrCreateRuntime(stationId, station?.name, station?.description);
+		if (station) {
+			rt.mode = station.mode === "manual" ? "manual" : "auto";
+		}
+		rt.manualTrack = metadata;
+		rt.trackStartedAt = metadata ? new Date().toISOString() : rt.trackStartedAt;
+		this.emitState(rt);
+	}
+
+	async getDjIngestSession(stationId: string, userId: string): Promise<{
+		ingestWsUrl: string;
+		stationId: string;
+		stationName: string;
+		audioBitrateKbps: number;
+	}> {
+		const repo = this.dataSource.getRepository(RadioStation);
+		const station = await repo.findOneBy({ id: stationId });
+		if (!station) throw new NotFound("Radio station not found.");
+
+		// Ensure the station is enabled and runtime mode is registered so listeners immediately see it once live
+		if (!station.enabled) {
+			station.enabled = true;
+			await repo.save(station);
+		}
+		const rt = this.getOrCreateRuntime(station.id, station.name, station.description);
+		rt.mode = station.mode === "manual" ? "manual" : "auto";
+
+		const secret = Buffer.from(appConfig().get("appSecret") ?? "");
+		if (secret.length < 32) {
+			throw new ServiceUnavailable("APP_SECRET must be set to at least 32 bytes to issue DJ ingest tokens.");
+		}
+
+		await this.assertStreamerReachable();
+
+		const now = Math.floor(Date.now() / 1000);
+		const claims = {
+			iss: "flixer",
+			aud: "flixer-streamer",
+			sub: userId,
+			userId,
+			mediaItemId: station.id,
+			mediaSourceId: station.id,
+			playSessionId: randomUUID(),
+			mediaLocator: `radio-ingest:${station.id}`,
+			iat: now,
+			exp: now + STREAM_TOKEN_TTL_SECONDS,
+			jti: randomUUID(),
+		};
+		const signingInput = `${base64Url(JSON.stringify({ alg: "HS256", typ: "JWT" }))}.${base64Url(JSON.stringify(claims))}`;
+		const signature = createHmac("sha256", secret).update(signingInput).digest("base64url");
+		const streamerPublicUrl = (appConfig().get("streamerPublicUrl") || "").replace(/\/+$/, "");
+		const bitrate = station.audioBitrateKbps || 192;
+		const ingestWsUrl = `${streamerPublicUrl}/streamer/radio/ingest/${signingInput}.${signature}?bitrate=${bitrate}`;
+
+		return {
+			ingestWsUrl,
+			stationId: station.id,
+			stationName: station.name,
+			audioBitrateKbps: bitrate,
+		};
+	}
+
+	async verifyRtmpPublish(streamKey: string, stationId: string): Promise<{
+		allowed: boolean;
+		stationId: string;
+		stationName: string;
+		audioBitrateKbps: number;
+	}> {
+		const keyOk = await this.settings.verifyManualStreamKey(streamKey);
+		if (!keyOk) {
+			return { allowed: false, stationId, stationName: "", audioBitrateKbps: 192 };
+		}
+		const normalizedId = stationId.trim().toLowerCase();
+		const station = await this.dataSource.getRepository(RadioStation).findOneBy({ id: normalizedId }).catch(() => null);
+		if (!station || !station.enabled || station.mode !== "manual") {
+			return { allowed: false, stationId: normalizedId, stationName: "", audioBitrateKbps: 192 };
+		}
+		return {
+			allowed: true,
+			stationId: station.id,
+			stationName: station.name,
+			audioBitrateKbps: station.audioBitrateKbps || 192,
+		};
 	}
 
 	private registerPendingDjAudio(filePath: string): string {
@@ -649,7 +810,7 @@ export class RadioBroadcastService {
 		const qb = this.dataSource
 			.getRepository(MediaItem)
 			.createQueryBuilder("item")
-			.select(["item.id", "item.libraryId", "item.title", "item.year", "item.rootId", "item.relativePath", "item.metadata", "item.technical", "item.images"])
+			.select(["item.id", "item.parentId", "item.libraryId", "item.title", "item.year", "item.rootId", "item.relativePath", "item.metadata", "item.technical", "item.images"])
 			.where("item.type = :type", { type: "track" })
 			.andWhere("item.isPlaceholder = false")
 			.andWhere("item.rootId IS NOT NULL")
@@ -659,9 +820,36 @@ export class RadioBroadcastService {
 			qb.andWhere("item.libraryId IN (:...libraryIds)", { libraryIds: config.libraryIds });
 		}
 
-		const rows = await qb.orderBy("item.updatedAt", "DESC").take(1000).getMany();
+		const rows = await qb.orderBy("item.updatedAt", "DESC").take(10000).getMany();
 		const allowedGenres = new Set(stationGenres.map((g) => g.trim().toLowerCase()).filter(Boolean));
 		const allowedArtists = new Set(stationArtists.map((a) => a.trim().toLowerCase()).filter(Boolean));
+		const parentMap = new Map<string, { id: string; parentId: string | null; title: string; metadata: Record<string, unknown> | null }>();
+		if (allowedGenres.size > 0 || allowedArtists.size > 0) {
+			const parentIds = Array.from(new Set(rows.map((r) => r.parentId).filter((id): id is string => Boolean(id))));
+			if (parentIds.length > 0) {
+				const parents = await this.dataSource
+					.getRepository(MediaItem)
+					.createQueryBuilder("p")
+					.select(["p.id", "p.parentId", "p.title", "p.metadata"])
+					.where("p.id IN (:...ids)", { ids: parentIds })
+					.getMany();
+				for (const p of parents) {
+					parentMap.set(p.id, { id: p.id, parentId: p.parentId ?? null, title: p.title, metadata: (p.metadata ?? null) as Record<string, unknown> | null });
+				}
+				const grandParentIds = Array.from(new Set(parents.map((p) => p.parentId).filter((id): id is string => Boolean(id) && !parentMap.has(id))));
+				if (grandParentIds.length > 0) {
+					const grandParents = await this.dataSource
+						.getRepository(MediaItem)
+						.createQueryBuilder("gp")
+						.select(["gp.id", "gp.parentId", "gp.title", "gp.metadata"])
+						.where("gp.id IN (:...ids)", { ids: grandParentIds })
+						.getMany();
+					for (const gp of grandParents) {
+						parentMap.set(gp.id, { id: gp.id, parentId: gp.parentId ?? null, title: gp.title, metadata: (gp.metadata ?? null) as Record<string, unknown> | null });
+					}
+				}
+			}
+		}
 		const tracks: PlayableRadioTrack[] = [];
 
 		for (const row of rows) {
@@ -680,11 +868,35 @@ export class RadioBroadcastService {
 
 				const meta = (row.metadata ?? {}) as Record<string, unknown>;
 				const tech = (row.technical ?? {}) as Record<string, unknown>;
-				const genres = Array.isArray(meta.genres) ? meta.genres.filter((g): g is string => typeof g === "string") : [];
-				const artist = typeof meta.artist === "string" ? meta.artist : typeof meta.albumArtist === "string" ? meta.albumArtist : null;
+				const parentItem = row.parentId ? parentMap.get(row.parentId) : undefined;
+				const grandParentItem = parentItem?.parentId ? parentMap.get(parentItem.parentId) : undefined;
+
+				const readGenres = (m: Record<string, unknown> | null | undefined): string[] => {
+					if (!m) return [];
+					const out: string[] = [];
+					if (Array.isArray(m.genres)) {
+						for (const g of m.genres) if (typeof g === "string" && g.trim()) out.push(g.trim());
+					}
+					if (typeof m.genre === "string" && m.genre.trim()) out.push(m.genre.trim());
+					return out;
+				};
+
+				const trackGenres = readGenres(meta);
+				const genres = trackGenres.length > 0
+					? trackGenres
+					: Array.from(new Set([...readGenres(parentItem?.metadata), ...readGenres(grandParentItem?.metadata)]));
+				const artist = typeof meta.artist === "string" ? meta.artist : typeof meta.albumArtist === "string" ? meta.albumArtist : grandParentItem?.title ?? null;
 
 				if (allowedGenres.size > 0 && !genres.some((g) => allowedGenres.has(g.trim().toLowerCase()))) continue;
-				if (allowedArtists.size > 0 && (!artist || !allowedArtists.has(artist.trim().toLowerCase()))) continue;
+				if (allowedArtists.size > 0) {
+					const artistCandidates = new Set<string>();
+					if (artist) artistCandidates.add(artist.trim().toLowerCase());
+					if (Array.isArray(meta.artists)) {
+						for (const a of meta.artists) if (typeof a === "string" && a.trim()) artistCandidates.add(a.trim().toLowerCase());
+					}
+					if (grandParentItem?.title) artistCandidates.add(grandParentItem.title.trim().toLowerCase());
+					if (!Array.from(artistCandidates).some((a) => allowedArtists.has(a))) continue;
+				}
 
 				const album = typeof meta.album === "string" ? meta.album : null;
 				const lufs = typeof tech.lufs === "number" ? tech.lufs : null;

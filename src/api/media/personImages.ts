@@ -1,7 +1,7 @@
 import { Exception } from "@tsed/exceptions";
 
 /** Hosts person photos are fetched from. Metadata is provider-supplied, so nothing else is ever requested. */
-const ALLOWED_HOSTS = new Set(["image.tmdb.org", "artworks.thetvdb.com", "thetvdb.com", "www.thetvdb.com", "i.discogs.com"]);
+const ALLOWED_HOSTS = new Set(["image.tmdb.org", "artworks.thetvdb.com", "thetvdb.com", "www.thetvdb.com", "i.discogs.com", "cdn.flixer.dev", "db.flixer.dev"]);
 const MAX_BYTES = 5 * 1024 * 1024;
 const TIMEOUT_MS = 10_000;
 
@@ -27,12 +27,21 @@ export async function fetchPersonImage(url: string): Promise<{ data: Buffer; mim
 	}
 	let response: Response;
 	try {
-		response = await fetch(safe, { redirect: "error", signal: AbortSignal.timeout(TIMEOUT_MS), headers: { accept: "image/*" } });
-	} catch {
+		response = await fetch(safe, {
+			redirect: "follow",
+			signal: AbortSignal.timeout(TIMEOUT_MS),
+			headers: {
+				accept: "image/*",
+				"user-agent": "Flixer/1.0 (+https://flixer.media)",
+			},
+		});
+	} catch (err) {
+		console.warn("[personImages] fetch failed:", safe, err instanceof Error ? err.message : err);
 		throw new Exception(502, "The image could not be loaded.");
 	}
 	const mime = response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() ?? "";
-	if (!response.ok || !/^image\/(jpeg|png|webp)$/.test(mime)) {
+	if (!response.ok || !/^image\/(jpeg|jpg|png|webp|avif)$/.test(mime)) {
+		console.warn("[personImages] bad response:", safe, response.status, mime);
 		throw new Exception(response.status === 404 ? 404 : 502, "The image could not be loaded.");
 	}
 	const data = Buffer.from(await response.arrayBuffer());

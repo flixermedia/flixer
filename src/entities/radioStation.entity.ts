@@ -16,6 +16,9 @@ export class RadioStation {
 	@Column({ type: "boolean", default: false })
 	enabled!: boolean;
 
+	@Column({ type: "character varying", length: 16, default: "auto" })
+	mode!: "auto" | "manual";
+
 	@Column({ name: "pause_when_idle", type: "boolean", default: true })
 	pauseWhenIdle!: boolean;
 

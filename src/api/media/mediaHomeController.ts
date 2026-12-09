@@ -1,6 +1,7 @@
 import { Controller, Inject } from "@tsed/di";
 import { NotFound } from "@tsed/exceptions";
 import type { PlatformContext } from "@tsed/platform-http";
+import { MulterOptions, MultipartFile, type PlatformMulterFile } from "@tsed/platform-multer";
 import { Context, BodyParams, HeaderParams, PathParams, QueryParams } from "@tsed/platform-params";
 import { CollectionOf, Delete, Get, Nullable, Post, Property, Put, Required, Returns, Security } from "@tsed/schema";
 import { DataSource } from "typeorm";
@@ -182,6 +183,64 @@ export class MediaHomeController {
 	@Get("/people/:id")
 	async person(@PathParams("id") id: string, @HeaderParams("authorization") authorization?: string) {
 		return this.home.person(id, await this.access.resolve(authorization));
+	}
+
+	@Put("/people/:id")
+	async updatePerson(
+		@PathParams("id") id: string,
+		@BodyParams() body: { description?: string | null; biography?: string | null; image?: string | null; source?: string | null; sourceUrl?: string | null },
+		@HeaderParams("authorization") authorization?: string,
+	) {
+		await this.authService.requireAdmin(authorization);
+		return this.home.updatePersonProfile(id, body ?? {});
+	}
+
+	@Post("/people/:id/refresh")
+	async refreshPerson(@PathParams("id") id: string, @HeaderParams("authorization") authorization?: string) {
+		await this.authService.requireAdmin(authorization);
+		return this.home.refreshPersonProfile(id);
+	}
+
+	@Post("/people/:id/flixerdb/lookup")
+	async lookupPersonFlixerDb(
+		@PathParams("id") id: string,
+		@BodyParams() body: { flixerId?: string; name?: string },
+		@HeaderParams("authorization") authorization?: string,
+	) {
+		await this.authService.requireAdmin(authorization);
+		return this.home.lookupPersonFlixerDb(id, body ?? {});
+	}
+
+	@Post("/people/:id/flixerdb/apply")
+	async applyPersonFlixerDb(
+		@PathParams("id") id: string,
+		@BodyParams() body: { flixerId?: string; name?: string },
+		@HeaderParams("authorization") authorization?: string,
+	) {
+		await this.authService.requireAdmin(authorization);
+		return this.home.applyPersonFlixerDb(id, body ?? {});
+	}
+
+	@Post("/people/:id/image")
+	@MulterOptions({ limits: { fileSize: 10 * 1024 * 1024, files: 1 } })
+	async uploadPersonImage(
+		@PathParams("id") id: string,
+		@MultipartFile("image") file: PlatformMulterFile,
+		@HeaderParams("authorization") authorization?: string,
+	) {
+		await this.authService.requireAdmin(authorization);
+		return this.home.uploadPersonImage(id, file?.buffer);
+	}
+
+	@Delete("/people/:id/image")
+	async deletePersonImage(@PathParams("id") id: string, @HeaderParams("authorization") authorization?: string) {
+		await this.authService.requireAdmin(authorization);
+		return this.home.deletePersonImage(id);
+	}
+
+	@Get("/people/:id/tracks")
+	async personTracks(@PathParams("id") id: string, @HeaderParams("authorization") authorization?: string) {
+		return this.home.personTracks(id, await this.access.resolve(authorization));
 	}
 
 	@Get("/browse-artists")

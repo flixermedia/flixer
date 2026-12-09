@@ -1,7 +1,8 @@
 import { parseMediaChapters } from "./segmentLogic.js";
 import { Inject, Injectable } from "@tsed/di";
-import { NotFound } from "@tsed/exceptions";
+import { BadRequest, NotFound, ServiceUnavailable } from "@tsed/exceptions";
 import { DataSource, In, type SelectQueryBuilder } from "typeorm";
+import { CloudEntitlementService } from "../cloud/cloudEntitlementService.js";
 import { MediaAccessService, type AccessPolicy } from "../access/mediaAccessService.js";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
 import { rlsRepo } from "../../datasources/rlsContext.js";
@@ -9,7 +10,7 @@ import { MediaCredit, personIdOf } from "../../entities/mediaCredit.entity.js";
 import { MediaItem, type MediaItemType } from "../../entities/mediaItem.entity.js";
 import { MediaLibrary } from "../../entities/mediaLibrary.entity.js";
 import { MediaSearchLyrics } from "../../entities/mediaSearch.entity.js";
-import { PersonProfile } from "../../entities/personProfile.entity.js";
+import { PersonProfile, type PersonExternalCredit } from "../../entities/personProfile.entity.js";
 import { classifyLyricsStatus, readCachedTrackLyrics, type LyricsStatus } from "./lyricsHelpers.js";
 import { WatchProgress } from "../../entities/watchProgress.entity.js";
 import { IndexerClient } from "../indexer/indexerClient.js";
@@ -32,10 +33,23 @@ export interface PersonProfileView {
 	biography: string | null;
 	source: string | null;
 	sourceUrl: string | null;
+	image?: string | null;
+	externalCredits?: PersonExternalCredit[] | null;
+	providerIds?: Record<string, string> | null;
 }
 
 function toProfileView(row: PersonProfile): PersonProfileView | null {
-	return row.biography || row.description ? { description: row.description, biography: row.biography, source: row.source, sourceUrl: row.sourceUrl } : null;
+	return row.biography || row.description || row.image || row.externalCredits?.length || (row.providerIds && Object.keys(row.providerIds).length > 0)
+		? {
+			description: row.description,
+			biography: row.biography,
+			source: row.source,
+			sourceUrl: row.sourceUrl,
+			image: row.image,
+			externalCredits: row.externalCredits ?? null,
+			providerIds: row.providerIds ?? null,
+		}
+		: null;
 }
 
 const ROLE_ORDER = ["artist", "actor", "director", "writer", "producer", "composer"];
@@ -265,6 +279,7 @@ export class MediaHomeService {
 		private readonly mediaSearch: MediaSearchService,
 		private readonly access: MediaAccessService,
 		private readonly themes?: ThemesService,
+		private readonly cloudEntitlements?: CloudEntitlementService,
 	) {}
 
 	private readonly profileLookups = new Map<string, Promise<PersonProfile | null>>();
@@ -1106,7 +1121,7 @@ export class MediaHomeService {
 		return {
 			id: targetPid,
 			name: personName,
-			hasImage: remoteHasImage || credits.some((credit) => allowedPersonImage(credit.image) !== null) || allowedPersonImage(stored?.image) !== null,
+			hasImage: remoteHasImage || credits.some((credit) => allowedPersonImage(credit.image) !== null) || allowedPersonImage(stored?.image) !== null || stored?.image === `local:${targetPid}`,
 			profile: stored ? toProfileView(stored) : null,
 			groups: [...groups.entries()].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b)).map(([role, cards]) => ({ role, items: [...cards.values()] })),
 		};
@@ -1125,7 +1140,13 @@ export class MediaHomeService {
 
 	private async loadProfile(personId: string, name: string, kind: string): Promise<PersonProfile | null> {
 		const repository = this.dataSource.getRepository(PersonProfile);
-		const stored = await repository.findOneBy({ personId });
+		let stored = await repository.findOneBy({ personId });
+		if (stored?.source === "Manual") {
+			if (!stored.providerIds?.flixer) {
+				stored = (await this.resolveOrContributePersonFlixerDb(personId, name, kind === "artist", { contributeMissing: true }).catch(() => null)) ?? stored;
+			}
+			return stored;
+		}
 		const age = stored ? Date.now() - stored.fetchedAt.getTime() : Infinity;
 		if (!stored || age > (stored.biography ? PROFILE_REFRESH_MS : PROFILE_RETRY_MS)) {
 			try {
@@ -1137,15 +1158,638 @@ export class MediaHomeService {
 					source: bio?.source || null,
 					sourceUrl: bio?.url && PROFILE_LINK_PREFIXES.some((prefix) => bio.url.startsWith(prefix)) ? bio.url : null,
 					image: allowedPersonImage(bio?.imageUrl),
+					externalCredits: stored?.externalCredits ?? null,
+					providerIds: stored?.providerIds ?? null,
 					fetchedAt: new Date(),
 				});
-				await repository.save(row);
-				return row;
+				stored = await repository.save(row);
 			} catch {
 				// The indexer or Wikipedia is unavailable; keep any older copy and try again on the next view.
 			}
 		}
+		if (!stored?.providerIds?.flixer) {
+			stored = (await this.resolveOrContributePersonFlixerDb(personId, name, kind === "artist", { contributeMissing: true }).catch(() => null)) ?? stored;
+		}
 		return stored;
+	}
+
+	async updatePersonProfile(
+		id: string,
+		body: { description?: string | null; biography?: string | null; image?: string | null; source?: string | null; sourceUrl?: string | null; providerIds?: Record<string, string> | null },
+	): Promise<{ profile: PersonProfileView | null; hasImage: boolean }> {
+		if (!UUID_PATTERN.test(id)) {
+			throw new NotFound("Person not found.");
+		}
+		const personId = id.toLowerCase();
+		const repository = this.dataSource.getRepository(PersonProfile);
+		const existing = await repository.findOneBy({ personId });
+		const cleanText = (val: string | null | undefined): string | null => {
+			if (val === undefined) return undefined as unknown as null;
+			const trimmed = typeof val === "string" ? val.trim() : "";
+			return trimmed || null;
+		};
+		const nextImage = body.image !== undefined ? allowedPersonImage(body.image) : existing?.image ?? null;
+		const nextSourceUrl =
+			body.sourceUrl !== undefined
+				? (typeof body.sourceUrl === "string" && /^https?:\/\//i.test(body.sourceUrl.trim()) ? body.sourceUrl.trim() : null)
+				: existing?.sourceUrl ?? null;
+		const nextProviderIds =
+			body.providerIds !== undefined
+				? (body.providerIds && Object.keys(body.providerIds).length > 0 ? body.providerIds : null)
+				: existing?.providerIds ?? null;
+		const row = repository.create({
+			personId,
+			description: body.description !== undefined ? cleanText(body.description) : existing?.description ?? null,
+			biography: body.biography !== undefined ? cleanText(body.biography) : existing?.biography ?? null,
+			source: body.source !== undefined ? cleanText(body.source) ?? "Manual" : existing?.source ?? "Manual",
+			sourceUrl: nextSourceUrl,
+			image: nextImage,
+			externalCredits: existing?.externalCredits ?? null,
+			providerIds: nextProviderIds,
+			fetchedAt: new Date(),
+		});
+		const saved = await repository.save(row);
+		const credits = await this.dataSource.getRepository(MediaCredit).find({ where: { personId }, take: 5 });
+		if (credits.length > 0) {
+			const isArtist = credits.some((c) => c.role === "artist" || c.role === "albumArtist");
+			void this.resolveOrContributePersonFlixerDb(personId, credits[0].name, isArtist, { contributeMissing: true }).catch(() => undefined);
+		}
+		const creditHasImage = await this.dataSource
+			.getRepository(MediaCredit)
+			.createQueryBuilder("credit")
+			.where("credit.person_id = :personId AND credit.image IS NOT NULL", { personId })
+			.getExists();
+		return {
+			profile: toProfileView(saved),
+			hasImage: creditHasImage || allowedPersonImage(saved.image) !== null || saved.image === `local:${personId}`,
+		};
+	}
+
+	async lookupPersonFlixerDb(
+		id: string,
+		options?: { flixerId?: string; name?: string },
+	): Promise<{
+		id?: string;
+		shortId?: string;
+		slug?: string;
+		kind?: string;
+		title?: string;
+		overview?: string | null;
+		description?: string | null;
+		biography?: string | null;
+		posterUrl?: string | null;
+		credits?: PersonExternalCredit[];
+	}> {
+		if (!UUID_PATTERN.test(id)) {
+			throw new NotFound("Person not found.");
+		}
+		if (!this.cloudEntitlements) {
+			throw new ServiceUnavailable("Flixer Cloud service is unavailable.");
+		}
+		const personId = id.toLowerCase();
+		const credits = await this.dataSource.getRepository(MediaCredit).find({ where: { personId }, take: 20 });
+		if (credits.length === 0) {
+			throw new NotFound("Person not found.");
+		}
+		const personName = options?.name?.trim() || credits[0].name;
+		const isArtist = credits.some((c) => c.role === "artist" || c.role === "albumArtist");
+		const { apiUrl, token } = await this.cloudEntitlements.getFlixerDbCredentials();
+		const base = apiUrl.replace(/\/+$/, "");
+
+		const fetchEntry = async (targetUrl: string) => {
+			const response = await fetch(targetUrl, {
+				headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+				signal: AbortSignal.timeout(10_000),
+			}).catch(() => {
+				throw new ServiceUnavailable("Could not reach FlixerDB.");
+			});
+			return response;
+		};
+
+		type FlixerDbItemPayload = {
+			id?: string;
+			shortId?: string;
+			slug?: string;
+			kind?: string;
+			title?: string;
+			overview?: string;
+			tagline?: string;
+			extra?: { description?: string; biography?: string; imageUrl?: string; posterUrl?: string };
+			images?: Array<{ kind?: string; url?: string; isPrimary?: boolean }>;
+			children?: Array<{
+				id?: string;
+				shortId?: string;
+				slug?: string;
+				kind?: string;
+				title?: string;
+				year?: number;
+				images?: Array<{ kind?: string; url?: string; isPrimary?: boolean }>;
+			}>;
+			appearances?: Array<{
+				itemId?: string;
+				mediaTitle?: string;
+				mediaKind?: string;
+				mediaYear?: number;
+				mediaSlug?: string;
+				mediaShortId?: string;
+				mediaImageUrl?: string;
+				role?: string;
+				character?: string;
+			}>;
+		};
+
+		let response: Response;
+		let usedLookup = false;
+		if (options?.flixerId?.trim()) {
+			response = await fetchEntry(`${base}/v1/items/${encodeURIComponent(options.flixerId.trim())}`);
+		} else {
+			usedLookup = true;
+			const primaryKind = isArtist ? "artist" : "person";
+			const fallbackKind = isArtist ? "person" : "artist";
+			const url1 = new URL(`${base}/v1/lookup`);
+			url1.searchParams.set("kind", primaryKind);
+			url1.searchParams.set("title", personName);
+			response = await fetchEntry(url1.toString());
+			if (response.status === 404) {
+				const url2 = new URL(`${base}/v1/lookup`);
+				url2.searchParams.set("kind", fallbackKind);
+				url2.searchParams.set("title", personName);
+				response = await fetchEntry(url2.toString());
+			}
+			// Fallback to /v1/browse?q=... if exact /v1/lookup misses.
+			if (response.status === 404) {
+				for (const kind of [primaryKind, fallbackKind]) {
+					const browseUrl = new URL(`${base}/v1/browse`);
+					browseUrl.searchParams.set("q", personName);
+					browseUrl.searchParams.set("kind", kind);
+					browseUrl.searchParams.set("limit", "5");
+					const browseRes = await fetchEntry(browseUrl.toString());
+					if (browseRes.ok) {
+						const browseJson = (await browseRes.json()) as { items?: FlixerDbItemPayload[] };
+						const items = browseJson.items ?? [];
+						const exact = items.find((it) => it.title?.trim().toLowerCase() === personName.toLowerCase()) ?? items[0];
+						const matchedKey = exact?.shortId || exact?.slug || exact?.id;
+						if (matchedKey) {
+							response = await fetchEntry(`${base}/v1/items/${encodeURIComponent(matchedKey)}`);
+							usedLookup = false;
+							break;
+						}
+					}
+				}
+			}
+		}
+
+		if (response.status === 404) {
+			throw new NotFound("No matching entry found on FlixerDB.");
+		}
+		if (!response.ok) {
+			throw new ServiceUnavailable(`FlixerDB returned HTTP ${response.status}.`);
+		}
+		let data = (await response.json()) as FlixerDbItemPayload;
+		// /v1/lookup may return a lightweight summary without full images, children, or appearances.
+		// Follow up with /v1/items/:id so we pull all artwork, albums, movies, and TV shows.
+		const itemKey = data.shortId || data.slug || data.id;
+		if (usedLookup && itemKey && (!data.images?.length || (!data.children && !data.appearances))) {
+			const detailRes = await fetchEntry(`${base}/v1/items/${encodeURIComponent(itemKey)}`).catch(() => null);
+			if (detailRes?.ok) {
+				data = (await detailRes.json()) as FlixerDbItemPayload;
+			}
+		}
+
+		const pickBestImage = (imgs?: Array<{ kind?: string; url?: string; isPrimary?: boolean }>) => {
+			if (!imgs?.length) return null;
+			return (
+				imgs.find((i) => i.kind === "portrait" && i.isPrimary && i.url)?.url ||
+				imgs.find((i) => i.kind === "portrait" && i.url)?.url ||
+				imgs.find((i) => i.kind === "poster" && i.isPrimary && i.url)?.url ||
+				imgs.find((i) => i.kind === "poster" && i.url)?.url ||
+				imgs.find((i) => i.isPrimary && i.url)?.url ||
+				imgs.find((i) => i.kind === "backdrop" && i.url)?.url ||
+				imgs.find((i) => i.url)?.url ||
+				null
+			);
+		};
+
+		const normalizeFlixerDbImage = (raw?: string | null): string | null => {
+			if (!raw) return null;
+			const trimmed = raw.trim();
+			if (!trimmed) return null;
+			if (trimmed.startsWith("/")) {
+				return allowedPersonImage(`https://db.flixer.dev${trimmed}`);
+			}
+			return allowedPersonImage(trimmed);
+		};
+		const rawPosterImg = pickBestImage(data.images) || data.extra?.posterUrl || data.extra?.imageUrl || null;
+		const overview = data.overview?.trim() || null;
+		const description = data.extra?.description?.trim() || data.tagline?.trim() || null;
+		const biography = data.extra?.biography?.trim() || overview;
+
+		const seenCreditKeys = new Set<string>();
+		const externalCredits: PersonExternalCredit[] = [];
+		for (const child of data.children ?? []) {
+			const key = child.shortId || child.slug || child.id;
+			if (!key || !child.title || seenCreditKeys.has(key)) continue;
+			seenCreditKeys.add(key);
+			externalCredits.push({
+				id: child.id || key,
+				shortId: child.shortId ?? null,
+				slug: child.slug ?? null,
+				title: child.title,
+				kind: child.kind || "album",
+				year: typeof child.year === "number" ? child.year : null,
+				role: data.kind === "artist" ? "artist" : null,
+				character: null,
+				imageUrl: allowedPersonImage(pickBestImage(child.images)),
+				url: `https://db.flixer.dev/title/${encodeURIComponent(child.shortId || child.slug || key)}`,
+			});
+		}
+		for (const ap of data.appearances ?? []) {
+			const key = ap.mediaShortId || ap.mediaSlug || ap.itemId;
+			if (!key || !ap.mediaTitle || seenCreditKeys.has(key)) continue;
+			seenCreditKeys.add(key);
+			externalCredits.push({
+				id: ap.itemId || key,
+				shortId: ap.mediaShortId ?? null,
+				slug: ap.mediaSlug ?? null,
+				title: ap.mediaTitle,
+				kind: ap.mediaKind || "movie",
+				year: typeof ap.mediaYear === "number" ? ap.mediaYear : null,
+				role: ap.role ?? null,
+				character: ap.character ?? null,
+				imageUrl: allowedPersonImage(ap.mediaImageUrl),
+				url: `https://db.flixer.dev/title/${encodeURIComponent(ap.mediaShortId || ap.mediaSlug || key)}`,
+			});
+		}
+
+		return {
+			id: data.id,
+			shortId: data.shortId,
+			slug: data.slug,
+			kind: data.kind,
+			title: data.title,
+			overview,
+			description,
+			biography,
+			posterUrl: normalizeFlixerDbImage(rawPosterImg),
+			credits: externalCredits,
+		};
+	}
+
+	async applyPersonFlixerDb(
+		id: string,
+		options?: { flixerId?: string; name?: string },
+	): Promise<{ profile: PersonProfileView | null; hasImage: boolean }> {
+		const match = await this.lookupPersonFlixerDb(id, options);
+		const personId = id.toLowerCase();
+		const repository = this.dataSource.getRepository(PersonProfile);
+		const existing = await repository.findOneBy({ personId });
+		const refId = match.shortId || match.slug || match.id;
+		const bio = match.biography || match.overview || existing?.biography || null;
+		const existingDesc = existing?.description && !(bio && bio.startsWith(existing.description)) ? existing.description : null;
+		let storedImage = existing?.image ?? null;
+		if (match.posterUrl) {
+			try {
+				await this.indexer.fetchPersonImage(personId, match.posterUrl, true);
+				storedImage = match.posterUrl;
+			} catch {
+				// Keep any existing image if flixer-indexer could not cache the FlixerDB image.
+			}
+		}
+		const row = repository.create({
+			personId,
+			description: match.description || existingDesc,
+			biography: bio,
+			source: "FlixerDB",
+			sourceUrl: refId ? `https://db.flixer.dev/title/${encodeURIComponent(refId)}` : existing?.sourceUrl ?? null,
+			image: storedImage,
+			externalCredits: match.credits?.length ? match.credits : existing?.externalCredits ?? null,
+			providerIds: refId ? { ...(existing?.providerIds ?? {}), flixer: refId } : existing?.providerIds ?? null,
+			fetchedAt: new Date(),
+		});
+		const saved = await repository.save(row);
+		const creditHasImage = await this.dataSource
+			.getRepository(MediaCredit)
+			.createQueryBuilder("credit")
+			.where("credit.person_id = :personId AND credit.image IS NOT NULL", { personId })
+			.getExists();
+		return {
+			profile: toProfileView(saved),
+			hasImage: creditHasImage || allowedPersonImage(saved.image) !== null || saved.image === `local:${personId}`,
+		};
+	}
+
+	async refreshPersonProfile(id: string): Promise<{ profile: PersonProfileView | null; hasImage: boolean }> {
+		if (!UUID_PATTERN.test(id)) {
+			throw new NotFound("Person not found.");
+		}
+		const personId = id.toLowerCase();
+		const credits = await this.dataSource.getRepository(MediaCredit).find({ where: { personId }, take: 20 });
+		if (credits.length === 0) {
+			throw new NotFound("Person not found.");
+		}
+		const personName = credits[0].name;
+		const kind = credits.some((c) => c.role === "artist" || c.role === "albumArtist") ? "artist" : "film";
+		const bio = await this.indexer.fetchPersonBio(personName, kind);
+		const repository = this.dataSource.getRepository(PersonProfile);
+		const row = repository.create({
+			personId,
+			description: bio?.description || null,
+			biography: bio?.biography || null,
+			source: bio?.source || null,
+			sourceUrl: bio?.url && PROFILE_LINK_PREFIXES.some((prefix) => bio.url.startsWith(prefix)) ? bio.url : null,
+			image: allowedPersonImage(bio?.imageUrl),
+			fetchedAt: new Date(),
+		});
+		const saved = await repository.save(row);
+		return {
+			profile: toProfileView(saved),
+			hasImage: credits.some((c) => allowedPersonImage(c.image) !== null) || allowedPersonImage(saved.image) !== null,
+		};
+	}
+
+	async uploadPersonImage(id: string, buffer: Buffer | undefined): Promise<{ profile: PersonProfileView | null; hasImage: boolean }> {
+		if (!UUID_PATTERN.test(id)) {
+			throw new NotFound("Person not found.");
+		}
+		if (!buffer || buffer.length === 0) {
+			throw new BadRequest("An image file is required.");
+		}
+		const personId = id.toLowerCase();
+		await this.indexer.uploadPersonImage(personId, buffer);
+		const repository = this.dataSource.getRepository(PersonProfile);
+		const existing = await repository.findOneBy({ personId });
+		const row = repository.create({
+			personId,
+			description: existing?.description ?? null,
+			biography: existing?.biography ?? null,
+			source: existing?.source ?? "Manual",
+			sourceUrl: existing?.sourceUrl ?? null,
+			image: `local:${personId}`,
+			externalCredits: existing?.externalCredits ?? null,
+			providerIds: existing?.providerIds ?? null,
+			fetchedAt: new Date(),
+		});
+		const saved = await repository.save(row);
+		const credits = await this.dataSource.getRepository(MediaCredit).find({ where: { personId }, take: 5 });
+		if (credits.length > 0) {
+			const isArtist = credits.some((c) => c.role === "artist" || c.role === "albumArtist");
+			void this.resolveOrContributePersonFlixerDb(personId, credits[0].name, isArtist, { contributeMissing: true }).catch(() => undefined);
+		}
+		return { profile: toProfileView(saved), hasImage: true };
+	}
+
+	/**
+	 * Resolves a person/artist against FlixerDB first (lookup + browse), attaches the FlixerDB ID locally,
+	 * and optionally contributes ONLY fields missing on FlixerDB without ever overwriting existing data.
+	 */
+	async resolveOrContributePersonFlixerDb(
+		personId: string,
+		personName: string,
+		isArtist: boolean,
+		options?: { contributeMissing?: boolean },
+	): Promise<PersonProfile | null> {
+		if (!this.cloudEntitlements || !personName.trim()) {
+			return null;
+		}
+		const { apiUrl, token } = await this.cloudEntitlements.getFlixerDbCredentials();
+		const base = apiUrl.replace(/\/+$/, "");
+		const headers = { authorization: `Bearer ${token}`, accept: "application/json" };
+		const repository = this.dataSource.getRepository(PersonProfile);
+		const existing = await repository.findOneBy({ personId });
+
+		type FlixerEntry = {
+			id?: string;
+			shortId?: string;
+			slug?: string;
+			kind?: string;
+			title?: string;
+			overview?: string;
+			tagline?: string;
+			externalIds?: Record<string, string>;
+			images?: Array<{ kind?: string; url?: string }>;
+		};
+
+		const primaryKind = isArtist ? "artist" : "person";
+		const fallbackKind = isArtist ? "person" : "artist";
+		let matched: FlixerEntry | null = null;
+
+		const existingFlixerId = existing?.providerIds?.flixer?.trim();
+		if (existingFlixerId) {
+			const res = await fetch(`${base}/v1/items/${encodeURIComponent(existingFlixerId)}`, {
+				headers,
+				signal: AbortSignal.timeout(8_000),
+			}).catch(() => null);
+			if (res?.ok) matched = (await res.json()) as FlixerEntry;
+		}
+
+		if (!matched) {
+			for (const kind of [primaryKind, fallbackKind]) {
+				const u = new URL(`${base}/v1/lookup`);
+				u.searchParams.set("kind", kind);
+				u.searchParams.set("title", personName.trim());
+				const res = await fetch(u.toString(), { headers, signal: AbortSignal.timeout(8_000) }).catch(() => null);
+				if (res?.ok) {
+					matched = (await res.json()) as FlixerEntry;
+					break;
+				}
+			}
+		}
+
+		if (!matched) {
+			for (const kind of [primaryKind, fallbackKind]) {
+				const bu = new URL(`${base}/v1/browse`);
+				bu.searchParams.set("q", personName.trim());
+				bu.searchParams.set("kind", kind);
+				bu.searchParams.set("limit", "5");
+				const bRes = await fetch(bu.toString(), { headers, signal: AbortSignal.timeout(8_000) }).catch(() => null);
+				if (bRes?.ok) {
+					const bJson = (await bRes.json()) as { items?: FlixerEntry[] };
+					const items = bJson.items ?? [];
+					const exact = items.find((it) => it.title?.trim().toLowerCase() === personName.trim().toLowerCase()) ?? items[0];
+					const key = exact?.shortId || exact?.slug || exact?.id;
+					if (key) {
+						const itemRes = await fetch(`${base}/v1/items/${encodeURIComponent(key)}`, {
+							headers,
+							signal: AbortSignal.timeout(8_000),
+						}).catch(() => null);
+						if (itemRes?.ok) {
+							matched = (await itemRes.json()) as FlixerEntry;
+							break;
+						}
+					}
+				}
+			}
+		}
+
+		if (matched) {
+			const refId = matched.shortId || matched.slug || matched.id;
+			const mergedIds: Record<string, string> = {
+				...(existing?.providerIds ?? {}),
+				...(matched.externalIds ?? {}),
+				...(refId ? { flixer: refId } : {}),
+			};
+			const row = repository.create({
+				personId,
+				description: existing?.description ?? null,
+				biography: existing?.biography ?? null,
+				source: existing?.source ?? (refId ? "FlixerDB" : null),
+				sourceUrl: existing?.sourceUrl ?? (refId ? `https://db.flixer.dev/title/${encodeURIComponent(refId)}` : null),
+				image: existing?.image ?? null,
+				externalCredits: existing?.externalCredits ?? null,
+				providerIds: Object.keys(mergedIds).length > 0 ? mergedIds : null,
+				fetchedAt: existing?.fetchedAt ?? new Date(),
+			});
+			const saved = await repository.save(row);
+
+			if (options?.contributeMissing && existing) {
+				const missingOverview = !matched.overview?.trim() && Boolean(existing.biography?.trim());
+				const missingTagline = !matched.tagline?.trim() && Boolean(existing.description?.trim());
+				const missingImage = !(matched.images?.length) && Boolean(existing.image && allowedPersonImage(existing.image));
+				if (missingOverview || missingTagline || missingImage) {
+					await fetch(`${base}/v1/contribute/item`, {
+						method: "POST",
+						headers: { ...headers, "content-type": "application/json" },
+						body: JSON.stringify({
+							kind: matched.kind || primaryKind,
+							title: matched.title || personName.trim(),
+							externalIds: {
+								...(matched.externalIds ?? {}),
+								...(refId ? { flixer: refId } : {}),
+								person_name: personName.trim().toLowerCase(),
+							},
+							...(missingOverview ? { overview: existing.biography!.trim() } : {}),
+							...(missingTagline ? { tagline: existing.description!.trim() } : {}),
+							...(missingImage ? { images: [{ kind: "portrait", url: existing.image }] } : {}),
+						}),
+						signal: AbortSignal.timeout(8_000),
+					}).catch(() => undefined);
+				}
+			}
+			return saved;
+		}
+
+		// No match on FlixerDB: contribute only when we have local data, and store the returned FlixerDB ID locally.
+		if (options?.contributeMissing && existing && (existing.biography?.trim() || existing.description?.trim() || existing.image)) {
+			const contributeRes = await fetch(`${base}/v1/contribute/item`, {
+				method: "POST",
+				headers: { ...headers, "content-type": "application/json" },
+				body: JSON.stringify({
+					kind: primaryKind,
+					title: personName.trim(),
+					externalIds: {
+						...(existing.providerIds ?? {}),
+						person_name: personName.trim().toLowerCase(),
+					},
+					...(existing.biography?.trim() ? { overview: existing.biography.trim() } : {}),
+					...(existing.description?.trim() ? { tagline: existing.description.trim() } : {}),
+					...(existing.image && allowedPersonImage(existing.image) ? { images: [{ kind: "portrait", url: existing.image }] } : {}),
+				}),
+				signal: AbortSignal.timeout(8_000),
+			}).catch(() => null);
+			if (contributeRes?.ok) {
+				const created = (await contributeRes.json().catch(() => null)) as { shortId?: string; slug?: string; id?: string } | null;
+				const newId = created?.shortId || created?.slug || created?.id;
+				if (newId) {
+					const mergedIds = { ...(existing.providerIds ?? {}), flixer: newId };
+					const row = repository.create({
+						...existing,
+						providerIds: mergedIds,
+						sourceUrl: existing.sourceUrl ?? `https://db.flixer.dev/title/${encodeURIComponent(newId)}`,
+					});
+					return await repository.save(row);
+				}
+			}
+		}
+
+		return existing;
+	}
+
+	async deletePersonImage(id: string): Promise<{ profile: PersonProfileView | null; hasImage: boolean }> {
+		if (!UUID_PATTERN.test(id)) {
+			throw new NotFound("Person not found.");
+		}
+		const personId = id.toLowerCase();
+		await this.indexer.deletePersonImage(personId).catch(() => undefined);
+		const repository = this.dataSource.getRepository(PersonProfile);
+		const existing = await repository.findOneBy({ personId });
+		if (existing) {
+			existing.image = null;
+			existing.fetchedAt = new Date();
+			await repository.update({ personId }, { image: null, fetchedAt: existing.fetchedAt });
+		}
+		const creditHasImage = await this.dataSource
+			.getRepository(MediaCredit)
+			.createQueryBuilder("credit")
+			.where("credit.person_id = :personId AND credit.image IS NOT NULL", { personId })
+			.getExists();
+		return { profile: existing ? toProfileView(existing) : null, hasImage: creditHasImage };
+	}
+
+	async personTracks(
+		id: string,
+		policy: AccessPolicy,
+	): Promise<Array<{ id: string; title: string; artist: string | null; albumId: string | null; albumTitle: string | null; year: number | null; durationSeconds: number | null; poster: number | null; updatedAt: string }>> {
+		if (!UUID_PATTERN.test(id)) {
+			throw new NotFound("Person not found.");
+		}
+		const personId = id.toLowerCase();
+		const albumQuery = this.dataSource
+			.getRepository(MediaItem)
+			.createQueryBuilder("item")
+			.innerJoin(MediaCredit, "credit", "credit.item_id = item.id AND credit.person_id = :personId", { personId })
+			.where("item.is_placeholder = false")
+			.andWhere("item.type = :albumType", { albumType: "album" });
+		this.access.restrict(albumQuery, "item", policy, { content: true });
+		const albums = await albumQuery.orderBy("item.year", "DESC", "NULLS LAST").addOrderBy("item.title", "ASC").getMany();
+		const albumMap = new Map(albums.map((a) => [a.id, a]));
+		const albumIds = albums.map((a) => a.id);
+		const creditRows = await this.dataSource.getRepository(MediaCredit).find({ where: { personId }, select: { itemId: true } });
+		const creditedIds = creditRows.map((c) => c.itemId);
+		if (albumIds.length === 0 && creditedIds.length === 0) {
+			return [];
+		}
+
+		const trackQuery = this.dataSource
+			.getRepository(MediaItem)
+			.createQueryBuilder("track")
+			.where("track.is_placeholder = false")
+			.andWhere("track.type = :trackType", { trackType: "track" });
+		if (albumIds.length > 0 && creditedIds.length > 0) {
+			trackQuery.andWhere("(track.parent_id IN (:...albumIds) OR track.id IN (:...creditedIds))", { albumIds, creditedIds });
+		} else if (albumIds.length > 0) {
+			trackQuery.andWhere("track.parent_id IN (:...albumIds)", { albumIds });
+		} else {
+			trackQuery.andWhere("track.id IN (:...creditedIds)", { creditedIds });
+		}
+		this.access.restrict(trackQuery, "track", policy, { content: true });
+		const tracks = await trackQuery.orderBy("track.title", "ASC").getMany();
+
+		const missingAlbumIds = Array.from(new Set(tracks.map((t) => t.parentId).filter((pid): pid is string => Boolean(pid) && !albumMap.has(pid))));
+		if (missingAlbumIds.length > 0) {
+			const extraAlbums = await this.dataSource.getRepository(MediaItem).findBy({ id: In(missingAlbumIds) });
+			for (const a of extraAlbums) albumMap.set(a.id, a);
+		}
+
+		return tracks.map((t) => {
+			const album = t.parentId ? albumMap.get(t.parentId) : undefined;
+			const meta = (t.metadata ?? {}) as Record<string, unknown>;
+			const tech = (t.technical ?? {}) as Record<string, unknown>;
+			const artist = typeof meta.artist === "string" ? meta.artist : typeof meta.albumArtist === "string" ? meta.albumArtist : null;
+			const durationSeconds = typeof tech.duration === "number" ? tech.duration : typeof meta.duration === "number" ? meta.duration : null;
+			const albumPoster = album ? imageIndex(album.images, ["poster"]) : null;
+			const trackPoster = imageIndex(t.images, ["poster"]);
+			return {
+				id: t.id,
+				title: t.title,
+				artist,
+				albumId: album?.id ?? t.parentId ?? null,
+				albumTitle: album?.title ?? (typeof meta.album === "string" ? meta.album : null),
+				year: t.year ?? album?.year ?? null,
+				durationSeconds,
+				poster: trackPoster ?? albumPoster,
+				updatedAt: (album?.updatedAt ?? t.updatedAt)?.toISOString?.() ?? new Date().toISOString(),
+			};
+		});
 	}
 
 	/** A person's photo, taken from the first credit that has one, scaled to the requested width. */
@@ -1167,13 +1811,20 @@ export class MediaHomeService {
 				return null;
 			}
 		};
+		const profile = await this.dataSource.getRepository(PersonProfile).findOneBy({ personId: id.toLowerCase() });
+		if (profile?.image === `local:${id.toLowerCase()}`) {
+			try {
+				return await resizeImage(() => this.indexer.getCachedPersonImage(id.toLowerCase()), `person:local:${id.toLowerCase()}:${profile.fetchedAt.getTime()}`, normalizeWidth(width));
+			} catch (error) {
+				lastError = error;
+			}
+		}
+		const profileImage = await tryImage(profile?.image);
+		if (profileImage) return profileImage;
 		for (const credit of credits) {
 			const image = await tryImage(credit.image);
 			if (image) return image;
 		}
-		const profile = await this.dataSource.getRepository(PersonProfile).findOneBy({ personId: id.toLowerCase() });
-		const profileImage = await tryImage(profile?.image);
-		if (profileImage) return profileImage;
 		if (tried.size > 0) {
 			const items = await this.dataSource.getRepository(MediaItem).createQueryBuilder("item").innerJoin(MediaCredit, "credit", "credit.item_id = item.id").select(["item.id", "item.metadata"]).where("credit.person_id = :id", { id: id.toLowerCase() }).limit(50).getMany();
 			for (const item of items) {
@@ -1207,11 +1858,8 @@ export class MediaHomeService {
 	private async loadPersonPhoto(id: string, url: string): Promise<{ data: Buffer; mime: string }> {
 		try {
 			return await this.indexer.fetchPersonImage(id, url);
-		} catch (error) {
-			if ((error as { status?: number }).status === 503) {
-				return fetchPersonImage(url);
-			}
-			throw error;
+		} catch {
+			return fetchPersonImage(url);
 		}
 	}
 

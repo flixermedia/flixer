@@ -363,5 +363,18 @@
 	{ "key": "radio_cache_reuse_generic_phrases", "defaultValue": true, "isPublic": false },
 	{ "key": "radio_cache_max_size_mb", "defaultValue": 500, "isPublic": false },
 	{ "key": "radio_cache_auto_delete_days", "defaultValue": 30, "isPublic": false },
-	{ "key": "radio_cache_auto_prune_enabled", "defaultValue": true, "isPublic": false }
+	{ "key": "radio_cache_auto_prune_enabled", "defaultValue": true, "isPublic": false },
+	{ "key": "radio_manual_stream_key", "defaultValue": "", "isPublic": false },
+	{ "key": "radio_rtmp_public_url", "defaultValue": "", "isPublic": false },
+	{ "key": "flixerdj_enabled", "defaultValue": true, "isPublic": true },
+	{ "key": "flixerdj_allow_non_admins", "defaultValue": false, "isPublic": true },
+	{ "key": "flixerdj_allow_microphone", "defaultValue": true, "isPublic": true },
+	{ "key": "flixerdj_allow_midi", "defaultValue": true, "isPublic": true },
+	{ "key": "flixerdj_allow_sampler", "defaultValue": true, "isPublic": true },
+	{ "key": "flixerdj_allow_demo_synth", "defaultValue": true, "isPublic": true },
+	{ "key": "flixerdj_default_view_mode", "defaultValue": "pro", "isPublic": true },
+	{ "key": "flixerdj_default_crossfader_curve", "defaultValue": "equal-power", "isPublic": true },
+	{ "key": "flixerdj_default_quantize", "defaultValue": true, "isPublic": true },
+	{ "key": "flixerdj_default_key_lock", "defaultValue": true, "isPublic": true },
+	{ "key": "flixerdj_broadcast_bitrate_kbps", "defaultValue": 192, "isPublic": true }
 ]
