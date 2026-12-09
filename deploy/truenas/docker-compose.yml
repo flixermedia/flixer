@@ -188,6 +188,7 @@ services:
             FLIXER_LOGGER_CA_FILE: /run/flixer-secrets/logger-ca.crt
             TRANSCODE_DIR: /var/cache/flixer/transcode
             TRICKPLAY_DIR: /data/cache/trickplay
+            LYRICS_PATH: /data/cache/library/lyrics
             FLIXER_URL: http://api:8081
         volumes:
             - ${MEDIA_PATH:-/mnt/tank/media}:/media:ro
@@ -230,6 +231,7 @@ services:
             CACHE_PATH: /data/cache
             PLUGINS_PATH: /data/plugins/installed
             TRICKPLAY_DIR: /data/cache/trickplay
+            LYRICS_PATH: /data/cache/library/lyrics
         volumes:
             - ${MEDIA_PATH:-/mnt/tank/media}:/media
             - ${DATA_DIR:-/mnt/tank/apps/flixer}/cache:/data/cache

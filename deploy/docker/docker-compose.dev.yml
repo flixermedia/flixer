@@ -120,6 +120,7 @@ services:
             APP_SECRET_FILE: /run/flixer-secrets/app-secret
             TRANSCODE_DIR: /var/cache/flixer/transcode
             TRICKPLAY_DIR: /data/cache/trickplay
+            LYRICS_PATH: /data/cache/library/lyrics
             FLIXER_URL: http://api:8081
         volumes:
             - ${MEDIA_PATH:-../../media}:/media:ro
@@ -157,6 +158,7 @@ services:
             APP_SECRET_FILE: /run/flixer-secrets/app-secret
             CACHE_PATH: /data/cache
             TRICKPLAY_DIR: /data/cache/trickplay
+            LYRICS_PATH: /data/cache/library/lyrics
         volumes:
             # Read-write so artwork can be stored alongside media.
             - ${MEDIA_PATH:-../../media}:/media
