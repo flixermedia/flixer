@@ -105,6 +105,63 @@ export class AdminMediaController {
 		return this.media.refresh(this.requireId(id), request?.priority === true);
 	}
 
+	@Post("/items/:id/flixerdb/lookup")
+	async flixerDbLookup(
+		@PathParams("id") id: string,
+		@BodyParams() body?: { flixerId?: string; title?: string; year?: number | null },
+		@HeaderParams("authorization") authorization?: string,
+	) {
+		await this.authService.requireAdmin(authorization);
+		return this.media.lookupFlixerDb(this.requireId(id), body ?? {});
+	}
+
+	@Post("/items/:id/flixerdb/apply")
+	async flixerDbApply(
+		@PathParams("id") id: string,
+		@BodyParams() body?: { flixerId?: string; applyMetadata?: boolean; applyIds?: boolean; applyImages?: boolean; applyLyrics?: boolean },
+		@HeaderParams("authorization") authorization?: string,
+	) {
+		await this.authService.requireAdmin(authorization);
+		return this.media.applyFlixerDb(this.requireId(id), body ?? {});
+	}
+
+	@Get("/items/:id/lyrics")
+	async getTrackLyrics(@PathParams("id") id: string, @HeaderParams("authorization") authorization?: string) {
+		await this.authService.requireAdmin(authorization);
+		return this.media.getTrackLyrics(this.requireId(id));
+	}
+
+	@Post("/items/:id/lyrics/auto-sync")
+	async autoSyncTrackLyrics(
+		@PathParams("id") id: string,
+		@BodyParams() body?: { lyrics?: string; mode?: "line" | "word" },
+		@HeaderParams("authorization") authorization?: string,
+	) {
+		await this.authService.requireAdmin(authorization);
+		return this.media.autoSyncTrackLyrics(this.requireId(id), body ?? {});
+	}
+
+	@Get("/items/:id/lyrics/auto-sync/status")
+	async autoSyncTrackLyricsStatus(
+		@PathParams("id") id: string,
+		@HeaderParams("authorization") authorization?: string,
+	) {
+		await this.authService.requireAdmin(authorization);
+		return this.media.getAutoSyncTrackLyricsStatus(this.requireId(id));
+	}
+
+	@Put("/items/:id/lyrics")
+	async saveTrackLyrics(
+		@PathParams("id") id: string,
+		@BodyParams() body?: { lyrics?: string; contributeToFlixerDb?: boolean },
+		@HeaderParams("authorization") authorization?: string,
+	) {
+		await this.authService.requireAdmin(authorization);
+		return this.media.saveTrackLyrics(this.requireId(id), body?.lyrics ?? "", {
+			contributeToFlixerDb: body?.contributeToFlixerDb === true,
+		});
+	}
+
 	@Delete("/items/:id")
 	@Returns(204)
 	async remove(@PathParams("id") id: string, @HeaderParams("authorization") authorization?: string) {

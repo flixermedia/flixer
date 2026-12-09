@@ -50,8 +50,11 @@ describe("AiAdminService", () => {
 			profile: "micro",
 			allowDownloads: false,
 			cacheRefreshIntervalMinutes: 5,
+			karaokeEnabled: true,
+			karaokeModel: "UVR-MDX-NET-Inst_HQ_3.onnx",
+			karaokeCacheMaxGb: 10,
 		});
-		expect(repository.save).toHaveBeenCalledTimes(4);
+		expect(repository.save).toHaveBeenCalledTimes(7);
 
 		await expect(
 			service.saveConfiguration({
@@ -95,7 +98,15 @@ describe("AiAdminService", () => {
 		const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ accepted: true }), { status: 200 }));
 		vi.stubGlobal("fetch", fetch);
 		const service = new AiAdminService(dataSource);
-		const body = JSON.stringify({ enabled: true, profile: "mini", allow_downloads: false, cache_refresh_interval_minutes: 5 });
+		const body = JSON.stringify({
+			enabled: true,
+			profile: "mini",
+			allow_downloads: false,
+			cache_refresh_interval_minutes: 5,
+			karaoke_enabled: true,
+			karaoke_model: "UVR-MDX-NET-Inst_HQ_3.onnx",
+			karaoke_cache_max_gb: 10,
+		});
 
 		await expect(
 			service.applyConfiguration({

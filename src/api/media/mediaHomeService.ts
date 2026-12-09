@@ -8,7 +8,9 @@ import { rlsRepo } from "../../datasources/rlsContext.js";
 import { MediaCredit, personIdOf } from "../../entities/mediaCredit.entity.js";
 import { MediaItem, type MediaItemType } from "../../entities/mediaItem.entity.js";
 import { MediaLibrary } from "../../entities/mediaLibrary.entity.js";
+import { MediaSearchLyrics } from "../../entities/mediaSearch.entity.js";
 import { PersonProfile } from "../../entities/personProfile.entity.js";
+import { classifyLyricsStatus, readCachedTrackLyrics, type LyricsStatus } from "./lyricsHelpers.js";
 import { WatchProgress } from "../../entities/watchProgress.entity.js";
 import { IndexerClient } from "../indexer/indexerClient.js";
 import { ThemesService } from "../themes/themesService.js";
@@ -519,6 +521,27 @@ export class MediaHomeService {
 				: [],
 		);
 
+		const trackItems = [...children, item].filter((entry) => entry.type === "track");
+		const trackIds = trackItems.map((entry) => entry.id);
+		const lyricsStatusById = new Map<string, LyricsStatus>();
+		if (trackIds.length > 0) {
+			const lyricsById = new Map<string, string>();
+			try {
+				const rows = await this.dataSource.getRepository(MediaSearchLyrics).find({ select: { itemId: true, lyrics: true }, where: { itemId: In(trackIds) } });
+				for (const row of rows) {
+					if (row.lyrics?.trim()) lyricsById.set(row.itemId, row.lyrics);
+				}
+			} catch {
+				// Ignore if lyrics search table is unavailable in lightweight test doubles.
+			}
+			await Promise.all(
+				trackIds.map(async (trackId) => {
+					const text = lyricsById.get(trackId) ?? (await readCachedTrackLyrics(trackId));
+					lyricsStatusById.set(trackId, classifyLyricsStatus(text));
+				}),
+			);
+		}
+
 		const summarize = (entry: MediaItem) => ({
 			id: entry.id,
 			watched: watchedIds.has(entry.id),
@@ -533,6 +556,7 @@ export class MediaHomeService {
 			posterBlurhash: imageBlurhash(entry.images, ["poster"]),
 			thumb: imageIndex(entry.images, ["thumb", "backdrop", "poster"]),
 			thumbBlurhash: imageBlurhash(entry.images, ["thumb", "backdrop", "poster"]),
+			...(entry.type === "track" ? { lyricsStatus: lyricsStatusById.get(entry.id) ?? "none" } : {}),
 			updatedAt: entry.updatedAt,
 		});
 
@@ -587,6 +611,7 @@ export class MediaHomeService {
 			posterBlurhash: imageBlurhash(item.images, ["poster"]),
 			backdropBlurhash: imageBlurhash(item.images, ["backdrop", "thumb"]),
 			logo: imageIndex(item.images, ["logo"]),
+			...(item.type === "track" ? { lyricsStatus: lyricsStatusById.get(item.id) ?? "none" } : {}),
 			updatedAt: item.updatedAt,
 			hasTheme: this.themes ? await this.themes.hasTheme(item) : false,
 			parent: parent ? { id: parent.id, type: parent.type, title: parent.title } : null,
@@ -857,6 +882,7 @@ export class MediaHomeService {
 			posterBlurhash: imageBlurhash(item.images, ["poster"]),
 			backdropBlurhash: imageBlurhash(item.images, ["backdrop", "thumb"]),
 			logo: imageIndex(item.images, ["logo"]),
+			...(item.type === "track" ? { lyricsStatus: lyricsStatusById.get(item.id) ?? "none" } : {}),
 			updatedAt: item.updatedAt,
 		}));
 		const shapedLocal = policy ? await this.access.shape(policy, cards) : cards;
@@ -1200,6 +1226,7 @@ export class MediaHomeService {
 			posterBlurhash: imageBlurhash(item.images, ["poster"]),
 			backdropBlurhash: imageBlurhash(item.images, ["backdrop", "thumb"]),
 			logo: imageIndex(item.images, ["logo"]),
+			...(item.type === "track" ? { lyricsStatus: lyricsStatusById.get(item.id) ?? "none" } : {}),
 			updatedAt: item.updatedAt,
 		};
 	}

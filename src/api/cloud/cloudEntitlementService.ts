@@ -634,6 +634,26 @@ export class CloudEntitlementService {
 		return { registry: body.registry, username: body.username, token: body.token, expiresAt: body.expiresAt ?? "" };
 	}
 
+	async getFlixerDbCredentials(): Promise<{ apiUrl: string; token: string }> {
+		const status = await this.getStatus();
+		if (!status.connected || status.stale) {
+			throw new Forbidden("Flixer Cloud is not connected. Connect Flixer Cloud in Admin > Cloud to pull from FlixerDB.");
+		}
+		const stored = await this.getSetting<StoredCloudLinkState>(CLOUD_LINK_SETTING);
+		let token: string | null = null;
+		if (stored?.entitlementsTokenEncrypted) {
+			try {
+				token = decryptCloudSecret(stored.entitlementsTokenEncrypted);
+			} catch {
+				token = null;
+			}
+		}
+		if (!token) {
+			token = await this.getValidAccessToken();
+		}
+		return { apiUrl: this.getCloudApiUrl(), token };
+	}
+
 	async disconnect(): Promise<CloudEntitlementStatus> {
 		const stored = await this.getSetting<StoredCloudLinkState>(CLOUD_LINK_SETTING);
 		if (stored) {

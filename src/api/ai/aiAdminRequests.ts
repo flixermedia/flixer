@@ -1,4 +1,4 @@
-import { Enum, Integer, Maximum, Minimum, Property, Required } from "@tsed/schema";
+import { Enum, Integer, Maximum, MaxLength, Minimum, Property, Required } from "@tsed/schema";
 
 export class UpdateAiConfigurationRequest {
 
@@ -21,4 +21,16 @@ export class UpdateAiConfigurationRequest {
 	@Minimum(1)
 	@Maximum(1440)
 	cacheRefreshIntervalMinutes!: number;
+
+	@Property()
+	karaokeEnabled?: boolean;
+
+	@Property()
+	@MaxLength(200)
+	karaokeModel?: string;
+
+	@Property()
+	@Minimum(1)
+	@Maximum(500)
+	karaokeCacheMaxGb?: number;
 }

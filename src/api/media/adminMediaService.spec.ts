@@ -384,4 +384,48 @@ describe("AdminMediaService", () => {
 			},
 		});
 	});
+
+	it("does not push saved lyrics to FlixerDB unless contributeToFlixerDb is true", async () => {
+		const track = {
+			id: "00000000-0000-4000-8000-000000000010",
+			libraryId: "00000000-0000-4000-8000-000000000002",
+			parentId: null,
+			type: "track",
+			title: "Test Track",
+			providerIds: {},
+			technical: { durationMs: 120000 },
+			isPlaceholder: false,
+		} as unknown as MediaItem;
+		const repository = {
+			findOneBy: vi.fn().mockResolvedValue(track),
+			save: vi.fn().mockResolvedValue(track),
+		};
+		const dataSource = { getRepository: vi.fn(() => repository) } as unknown as DataSource;
+		const getFlixerDbCredentials = vi.fn().mockResolvedValue({ apiUrl: "https://db.flixer.dev", token: "cloud-tok" });
+		const storeTrackLyrics = vi.fn().mockResolvedValue(undefined);
+		const fetchSpy = vi.fn().mockResolvedValue({
+			ok: true,
+			json: async () => ({ slug: "tr123-test-track" }),
+		});
+		vi.stubGlobal("fetch", fetchSpy);
+		try {
+			const service = new AdminMediaService(
+				dataSource,
+				{} as IndexerClient,
+				{ getFlixerDbCredentials } as unknown as import("../cloud/cloudEntitlementService.js").CloudEntitlementService,
+				{ storeTrackLyrics } as unknown as import("./mediaSearchService.js").MediaSearchService,
+			);
+
+			const localOnly = await service.saveTrackLyrics(track.id, "[00:01.00]Hello");
+			expect(localOnly.flixerDbUpdated).toBe(false);
+			expect(fetchSpy).not.toHaveBeenCalled();
+
+			const contributed = await service.saveTrackLyrics(track.id, "[00:01.00]Hello", { contributeToFlixerDb: true });
+			expect(contributed.flixerDbUpdated).toBe(true);
+			expect(fetchSpy).toHaveBeenCalledTimes(1);
+			expect(track.providerIds).toEqual({ flixer: "tr123-test-track" });
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
 });

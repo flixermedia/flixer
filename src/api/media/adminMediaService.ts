@@ -1,15 +1,22 @@
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { Inject, Injectable } from "@tsed/di";
-import { BadRequest, NotFound } from "@tsed/exceptions";
+import { BadRequest, NotFound, ServiceUnavailable } from "@tsed/exceptions";
 import { DataSource } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
 import { MEDIA_ITEM_TYPES, MediaItem, type MediaItemType } from "../../entities/mediaItem.entity.js";
+import { MediaSearchLyrics } from "../../entities/mediaSearch.entity.js";
+import { classifyLyricsStatus, readCachedTrackLyrics, readSidecarTrackLyrics, writeCachedTrackLyrics } from "./lyricsHelpers.js";
 import { MediaOrganizationSettings } from "../../entities/mediaOrganization.entity.js";
 import { WatchProgress } from "../../entities/watchProgress.entity.js";
+import { CloudEntitlementService } from "../cloud/cloudEntitlementService.js";
 import { IndexerClient } from "../indexer/indexerClient.js";
+import { MediaSearchService } from "./mediaSearchService.js";
 import { UpdateMediaItemRequest } from "./adminMediaRequests.js";
 import { computeBlurhash } from "./blurhash.js";
 import { normalizeChapterTitle } from "./chapterTitles.js";
 import { normalizeWidth, resizeImage } from "./mediaImageResizer.js";
+import { appConfig } from "../../config/store/appConfig.js";
 import { dataPath } from "../../config/dataPath.js";
 import { deleteUpload, detectImageType, MANUAL_PROVIDER, MAX_MEDIA_IMAGE_BYTES, mimeForUpload, readUpload, saveUpload, UPLOAD_PREFIX, uploadFilename } from "./mediaImageStorage.js";
 
@@ -138,6 +145,8 @@ export class AdminMediaService {
 	constructor(
 		@Inject(DefaultDataSource) private readonly dataSource: DataSource,
 		private readonly indexer: IndexerClient,
+		private readonly cloudEntitlements?: CloudEntitlementService,
+		private readonly mediaSearch?: MediaSearchService,
 	) {}
 
 	async list(query: MediaItemQuery) {
@@ -409,6 +418,27 @@ export class AdminMediaService {
 		const blurhash = await computeBlurhash(buffer, detected.mime);
 		item.images = [...(item.images ?? []), { type, path: `${UPLOAD_PREFIX}${filename}`, provider: MANUAL_PROVIDER, ...(blurhash ? { blurhash } : {}) }];
 		await repository.save(item);
+		if (applyLyrics && this.cloudEntitlements && (item.type === "track" || item.type === "album")) {
+			const { apiUrl, token } = await this.cloudEntitlements.getFlixerDbCredentials();
+			if (item.type === "track") {
+				const artist = typeof item.metadata?.artist === "string" ? item.metadata.artist : typeof item.metadata?.albumArtist === "string" ? item.metadata.albumArtist : "";
+				const album = typeof item.metadata?.album === "string" ? item.metadata.album : "";
+				const durationMs = typeof item.technical?.durationMs === "number" ? item.technical.durationMs : 0;
+				const lrc = await this.fetchFlixerDbLyrics(apiUrl, token, item.title, artist, album, durationMs);
+				if (lrc) await this.saveTrackLyricsFromFlixerDb(item.id, lrc);
+			} else {
+				const tracks = await this.dataSource.getRepository(MediaItem).find({
+					where: { parentId: item.id, type: "track", isPlaceholder: false },
+				});
+				for (const track of tracks) {
+					const artist = typeof track.metadata?.artist === "string" ? track.metadata.artist : typeof track.metadata?.albumArtist === "string" ? track.metadata.albumArtist : "";
+					const durationMs = typeof track.technical?.durationMs === "number" ? track.technical.durationMs : 0;
+					const lrc = await this.fetchFlixerDbLyrics(apiUrl, token, track.title, artist, preview.title || item.title, durationMs);
+					if (lrc) await this.saveTrackLyricsFromFlixerDb(track.id, lrc);
+				}
+			}
+		}
+
 		return this.get(id);
 	}
 
@@ -424,6 +454,27 @@ export class AdminMediaService {
 		item.images = images;
 		await repository.save(item);
 		await deleteUpload(filename);
+		if (applyLyrics && this.cloudEntitlements && (item.type === "track" || item.type === "album")) {
+			const { apiUrl, token } = await this.cloudEntitlements.getFlixerDbCredentials();
+			if (item.type === "track") {
+				const artist = typeof item.metadata?.artist === "string" ? item.metadata.artist : typeof item.metadata?.albumArtist === "string" ? item.metadata.albumArtist : "";
+				const album = typeof item.metadata?.album === "string" ? item.metadata.album : "";
+				const durationMs = typeof item.technical?.durationMs === "number" ? item.technical.durationMs : 0;
+				const lrc = await this.fetchFlixerDbLyrics(apiUrl, token, item.title, artist, album, durationMs);
+				if (lrc) await this.saveTrackLyricsFromFlixerDb(item.id, lrc);
+			} else {
+				const tracks = await this.dataSource.getRepository(MediaItem).find({
+					where: { parentId: item.id, type: "track", isPlaceholder: false },
+				});
+				for (const track of tracks) {
+					const artist = typeof track.metadata?.artist === "string" ? track.metadata.artist : typeof track.metadata?.albumArtist === "string" ? track.metadata.albumArtist : "";
+					const durationMs = typeof track.technical?.durationMs === "number" ? track.technical.durationMs : 0;
+					const lrc = await this.fetchFlixerDbLyrics(apiUrl, token, track.title, artist, preview.title || item.title, durationMs);
+					if (lrc) await this.saveTrackLyricsFromFlixerDb(track.id, lrc);
+				}
+			}
+		}
+
 		return this.get(id);
 	}
 
@@ -597,6 +648,508 @@ export class AdminMediaService {
 		for (const image of item.images ?? []) {
 			await deleteUpload(uploadFilename((image as StoredImage).path));
 		}
+	}
+
+	async lookupFlixerDb(
+		id: string,
+		options?: { flixerId?: string; title?: string; year?: number | null },
+	): Promise<{
+		id: string;
+		shortId: string;
+		slug: string;
+		kind: string;
+		title: string;
+		sortTitle: string | null;
+		year: number | null;
+		overview: string | null;
+		genres: string[];
+		externalIds: Record<string, string>;
+		images: Array<{ kind: string; width: number | null; height: number | null; url: string }>;
+		lyricsPreview: string | null;
+		lyricsAvailableCount: number;
+		lyricsTotalCount: number;
+		children?: Array<{
+			id: string;
+			shortId: string;
+			slug: string;
+			kind: string;
+			title: string;
+			trackNumber: number | null;
+			discNumber: number | null;
+			externalIds: Record<string, string>;
+		}>;
+	}> {
+		if (!this.cloudEntitlements) {
+			throw new ServiceUnavailable("Flixer Cloud service is unavailable.");
+		}
+		const item = await this.find(id);
+		const { apiUrl, token } = await this.cloudEntitlements.getFlixerDbCredentials();
+
+		const rawId = (
+			options?.flixerId?.trim() ||
+			item.providerIds?.flixer ||
+			item.providerIds?.flixerdb ||
+			item.providerIds?.slug ||
+			""
+		).trim();
+
+		let targetUrl: string;
+		if (rawId && !options?.title?.trim()) {
+			targetUrl = `${apiUrl.replace(/\/+$/, "")}/v1/items/${encodeURIComponent(rawId)}`;
+		} else {
+			const url = new URL(`${apiUrl.replace(/\/+$/, "")}/v1/lookup`);
+			url.searchParams.set("kind", item.type);
+			const searchTitle = options?.title?.trim() || item.title;
+			if (searchTitle) url.searchParams.set("title", searchTitle);
+			const searchYear = options?.year ?? item.year;
+			if (searchYear && searchYear > 0) url.searchParams.set("year", String(searchYear));
+			for (const [k, v] of Object.entries(item.providerIds ?? {})) {
+				if (v && k !== "flixer" && k !== "flixerdb") {
+					url.searchParams.set(k.toLowerCase(), v);
+				}
+			}
+			targetUrl = url.toString();
+		}
+
+		const response = await fetch(targetUrl, {
+			headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+			signal: AbortSignal.timeout(10_000),
+		}).catch(() => {
+			throw new ServiceUnavailable("Could not reach FlixerDB.");
+		});
+		if (response.status === 404) {
+			throw new NotFound("No matching entry found on FlixerDB.");
+		}
+		if (!response.ok) {
+			throw new ServiceUnavailable(`FlixerDB returned HTTP ${response.status}.`);
+		}
+		const data = (await response.json()) as {
+			id?: string;
+			shortId?: string;
+			slug?: string;
+			kind?: string;
+			title?: string;
+			sortTitle?: string;
+			year?: number;
+			overview?: string;
+			genres?: string[];
+			externalIds?: Record<string, string>;
+			images?: Array<{ kind?: string; width?: number; height?: number; url?: string }>;
+			children?: Array<{
+				id?: string;
+				shortId?: string;
+				slug?: string;
+				kind?: string;
+				title?: string;
+				trackNumber?: number;
+				discNumber?: number;
+				externalIds?: Record<string, string>;
+			}>;
+		};
+		const externalIds: Record<string, string> = { ...(data.externalIds ?? {}) };
+		const flixerSlug = data.slug || data.shortId || rawId;
+		if (flixerSlug) externalIds.flixer = flixerSlug;
+
+		let lyricsPreview: string | null = null;
+		let lyricsAvailableCount = 0;
+		let lyricsTotalCount = 0;
+		const previewTitle = data.title ?? item.title;
+		if (item.type === "track") {
+			lyricsTotalCount = 1;
+			const artist = typeof item.metadata?.artist === "string" ? item.metadata.artist : typeof item.metadata?.albumArtist === "string" ? item.metadata.albumArtist : "";
+			const album = typeof item.metadata?.album === "string" ? item.metadata.album : "";
+			const durationMs = typeof item.technical?.durationMs === "number" ? item.technical.durationMs : 0;
+			const found = await this.fetchFlixerDbLyrics(apiUrl, token, item.title, artist, album, durationMs);
+			if (found) {
+				lyricsAvailableCount = 1;
+				lyricsPreview = found.slice(0, 600);
+			}
+		} else if (item.type === "album") {
+			const tracks = await this.dataSource.getRepository(MediaItem).find({
+				where: { parentId: item.id, type: "track", isPlaceholder: false },
+				order: { episodeNumber: "ASC", title: "ASC" },
+			});
+			lyricsTotalCount = tracks.length;
+			for (const track of tracks) {
+				const artist = typeof track.metadata?.artist === "string" ? track.metadata.artist : typeof track.metadata?.albumArtist === "string" ? track.metadata.albumArtist : "";
+				const durationMs = typeof track.technical?.durationMs === "number" ? track.technical.durationMs : 0;
+				const found = await this.fetchFlixerDbLyrics(apiUrl, token, track.title, artist, previewTitle, durationMs);
+				if (found) {
+					lyricsAvailableCount++;
+					if (!lyricsPreview) lyricsPreview = `${track.title}:\n${found.slice(0, 400)}`;
+				}
+			}
+		}
+
+		return {
+			id: data.id ?? "",
+			shortId: data.shortId ?? "",
+			slug: data.slug ?? "",
+			kind: data.kind ?? item.type,
+			title: previewTitle,
+			sortTitle: data.sortTitle || null,
+			year: typeof data.year === "number" && data.year > 0 ? data.year : null,
+			overview: data.overview || null,
+			genres: Array.isArray(data.genres) ? data.genres.filter((g): g is string => typeof g === "string" && g.trim().length > 0) : [],
+			externalIds,
+			images: Array.isArray(data.images)
+				? data.images
+						.filter((img): img is { kind: string; width?: number; height?: number; url: string } => Boolean(img?.url && img?.kind))
+						.map((img) => ({
+							kind: img.kind,
+							width: typeof img.width === "number" ? img.width : null,
+							height: typeof img.height === "number" ? img.height : null,
+							url: img.url,
+						}))
+				: [],
+			lyricsPreview,
+			lyricsAvailableCount,
+			lyricsTotalCount,
+			children: Array.isArray(data.children)
+				? data.children.map((ch) => ({
+						id: ch.id ?? "",
+						shortId: ch.shortId ?? "",
+						slug: ch.slug ?? "",
+						kind: ch.kind ?? "",
+						title: ch.title ?? "",
+						trackNumber: typeof ch.trackNumber === "number" ? ch.trackNumber : null,
+						discNumber: typeof ch.discNumber === "number" ? ch.discNumber : null,
+						externalIds: { ...(ch.externalIds ?? {}), ...(ch.slug || ch.shortId ? { flixer: ch.slug || ch.shortId || "" } : {}) },
+					}))
+				: [],
+		};
+	}
+
+	private async fetchFlixerDbLyrics(
+		apiUrl: string,
+		token: string,
+		title: string,
+		artist: string,
+		album: string,
+		durationMs: number,
+	): Promise<string | null> {
+		if (!title.trim()) return null;
+		const url = new URL(`${apiUrl.replace(/\/+$/, "")}/v1/lyrics`);
+		url.searchParams.set("title", title.trim());
+		if (artist.trim()) url.searchParams.set("artist", artist.trim());
+		if (album.trim()) url.searchParams.set("album", album.trim());
+		if (durationMs > 0) url.searchParams.set("durationMs", String(Math.round(durationMs)));
+		try {
+			const res = await fetch(url.toString(), {
+				headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+				signal: AbortSignal.timeout(5_000),
+			});
+			if (!res.ok) return null;
+			const body = (await res.json()) as { syncedLrc?: string; plainText?: string };
+			if (typeof body.syncedLrc === "string" && body.syncedLrc.trim()) return body.syncedLrc.trim();
+			if (typeof body.plainText === "string" && body.plainText.trim()) return body.plainText.trim();
+			return null;
+		} catch {
+			return null;
+		}
+	}
+
+	private async saveTrackLyricsFromFlixerDb(trackId: string, text: string): Promise<void> {
+		await writeCachedTrackLyrics(trackId, text);
+		await this.mediaSearch?.storeTrackLyrics(trackId, text).catch(() => undefined);
+	}
+
+	async getTrackLyrics(id: string) {
+		const item = await this.find(id);
+		if (item.type !== "track") {
+			throw new BadRequest("Lyrics are only supported for tracks.");
+		}
+		const cached = await readCachedTrackLyrics(item.id);
+		const dbRow = cached ? null : await this.dataSource.getRepository(MediaSearchLyrics).findOneBy({ itemId: item.id }).catch(() => null);
+		const sidecar = cached || dbRow?.lyrics?.trim() ? null : await readSidecarTrackLyrics(item.path);
+		const lyrics = cached ?? (dbRow?.lyrics?.trim() ? dbRow.lyrics : null) ?? sidecar ?? null;
+		const artist = typeof item.metadata?.artist === "string" ? item.metadata.artist : typeof item.metadata?.albumArtist === "string" ? item.metadata.albumArtist : "";
+		const album = typeof item.metadata?.album === "string" ? item.metadata.album : "";
+		const durationMs = typeof item.technical?.durationMs === "number" ? item.technical.durationMs : 0;
+		const canContributeToFlixerDb = this.cloudEntitlements
+			? await this.cloudEntitlements.getFlixerDbCredentials().then(() => true).catch(() => false)
+			: false;
+		return {
+			trackId: item.id,
+			title: item.title,
+			artist,
+			album,
+			durationMs,
+			lyrics,
+			status: classifyLyricsStatus(lyrics),
+			canContributeToFlixerDb,
+		};
+	}
+
+	private aiTarget(path: string): { url: URL; secret: string } {
+		const aiUrl = appConfig().get("aiUrl") || "http://ai:8094";
+		const secret = appConfig().get("appSecret");
+		if (!secret || Buffer.byteLength(secret) < 32) {
+			throw new ServiceUnavailable("AI service authentication is not configured.");
+		}
+		return {
+			url: new URL(path, `${aiUrl.replace(/\/+$/, "")}/`),
+			secret,
+		};
+	}
+
+	async autoSyncTrackLyrics(id: string, options: { lyrics?: string; mode?: "line" | "word" }) {
+		const item = await this.find(id);
+		if (item.type !== "track") {
+			throw new BadRequest("Lyrics auto-sync is only supported for tracks.");
+		}
+		if (!item.path) {
+			throw new BadRequest("Track audio path is unavailable.");
+		}
+		const { url, secret } = this.aiTarget("/v1/lyrics/auto-sync");
+		const response = await fetch(url, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				"x-flixer-internal-token": secret,
+			},
+			body: JSON.stringify({
+				item_id: item.id,
+				audio_path: item.path,
+				lyrics: typeof options.lyrics === "string" ? options.lyrics : "",
+				mode: options.mode === "word" ? "word" : "line",
+			}),
+			signal: AbortSignal.timeout(15_000),
+		}).catch(() => {
+			throw new ServiceUnavailable("Could not reach Flixer AI service.");
+		});
+		if (!response.ok) {
+			const detail = await response.text().catch(() => "");
+			throw new ServiceUnavailable(`Flixer AI auto-sync failed (${response.status})${detail ? `: ${detail.slice(0, 160)}` : ""}`);
+		}
+		return response.json();
+	}
+
+	async getAutoSyncTrackLyricsStatus(id: string) {
+		const item = await this.find(id);
+		const { url, secret } = this.aiTarget(`/v1/lyrics/auto-sync/status/${encodeURIComponent(item.id)}`);
+		const response = await fetch(url, {
+			headers: { "x-flixer-internal-token": secret },
+			signal: AbortSignal.timeout(10_000),
+		}).catch(() => {
+			throw new ServiceUnavailable("Could not reach Flixer AI service.");
+		});
+		if (!response.ok) {
+			const detail = await response.text().catch(() => "");
+			throw new ServiceUnavailable(`Flixer AI auto-sync status failed (${response.status})${detail ? `: ${detail.slice(0, 160)}` : ""}`);
+		}
+		return response.json();
+	}
+
+	async saveTrackLyrics(id: string, lyrics: string, options?: { contributeToFlixerDb?: boolean }) {
+		const item = await this.find(id);
+		if (item.type !== "track") {
+			throw new BadRequest("Lyrics are only supported for tracks.");
+		}
+		if (typeof lyrics !== "string") {
+			throw new BadRequest("lyrics must be text.");
+		}
+		const normalized = lyrics.replace(/\r\n/g, "\n");
+		await writeCachedTrackLyrics(item.id, normalized);
+		await this.mediaSearch?.storeTrackLyrics(item.id, normalized);
+		const status = classifyLyricsStatus(normalized);
+
+		let flixerDbUpdated = false;
+		let flixerDbError: string | null = null;
+		if (options?.contributeToFlixerDb === true && normalized.trim() && this.cloudEntitlements) {
+			try {
+				const { apiUrl, token } = await this.cloudEntitlements.getFlixerDbCredentials();
+				const parent = item.parentId ? await this.dataSource.getRepository(MediaItem).findOneBy({ id: item.parentId }) : null;
+				const externalIds: Record<string, string> = {};
+				for (const [k, v] of Object.entries(item.providerIds ?? {})) {
+					if (typeof v === "string" && v.trim()) externalIds[k] = v.trim();
+				}
+				const parentExternalIds: Record<string, string> = {};
+				for (const [k, v] of Object.entries(parent?.providerIds ?? {})) {
+					if (typeof v === "string" && v.trim()) parentExternalIds[k] = v.trim();
+				}
+				const plainText = normalized
+					.split("\n")
+					.map((line) =>
+						line
+							.replace(/^(?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\])+/, "")
+							.replace(/<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/g, "")
+							.trim(),
+					)
+					.filter((line) => line.length > 0 && !/^\[(ti|ar|al|au|by|offset|length|re|ve):.*\]$/i.test(line))
+					.join("\n");
+				const durationMs = typeof item.technical?.durationMs === "number" && item.technical.durationMs > 0 ? Math.round(item.technical.durationMs) : 0;
+
+				const res = await fetch(`${apiUrl.replace(/\/+$/, "")}/v1/contribute/item`, {
+					method: "POST",
+					headers: {
+						"content-type": "application/json",
+						accept: "application/json",
+						authorization: `Bearer ${token}`,
+					},
+					body: JSON.stringify({
+						kind: "track",
+						title: item.title,
+						...(item.year ? { year: item.year } : {}),
+						...(item.episodeNumber ? { trackNumber: item.episodeNumber } : {}),
+						...(item.seasonNumber ? { discNumber: item.seasonNumber } : {}),
+						...(Object.keys(parentExternalIds).length > 0 ? { parentExternalIds } : {}),
+						externalIds,
+						lyrics: {
+							source: "flixer-admin",
+							...(status === "synced" ? { syncedLrc: normalized.trim() } : {}),
+							...(plainText ? { plainText } : {}),
+							...(durationMs > 0 ? { durationMs } : {}),
+						},
+					}),
+					signal: AbortSignal.timeout(8_000),
+				});
+				if (res.ok) {
+					flixerDbUpdated = true;
+					const updated = (await res.json().catch(() => null)) as { slug?: string; shortId?: string; id?: string } | null;
+					const returnedFlixerId = updated?.slug || updated?.shortId || updated?.id;
+					if (returnedFlixerId && item.providerIds?.flixer !== returnedFlixerId) {
+						item.providerIds = { ...(item.providerIds ?? {}), flixer: returnedFlixerId };
+						await this.dataSource.getRepository(MediaItem).save(item).catch(() => undefined);
+					}
+				} else {
+					const errText = await res.text().catch(() => "");
+					flixerDbError = `FlixerDB returned ${res.status}${errText ? `: ${errText.slice(0, 120)}` : ""}`;
+				}
+			} catch (err) {
+				flixerDbError = err instanceof Error ? err.message : "Could not update FlixerDB.";
+			}
+		}
+
+		return {
+			trackId: item.id,
+			lyrics: normalized.trim() ? normalized : null,
+			status,
+			flixerDbUpdated,
+			flixerDbError,
+		};
+	}
+
+	async applyFlixerDb(
+		id: string,
+		options: { flixerId?: string; applyMetadata?: boolean; applyIds?: boolean; applyImages?: boolean; applyLyrics?: boolean },
+	) {
+		const item = await this.find(id);
+		const preview = await this.lookupFlixerDb(id, { flixerId: options.flixerId });
+		const applyMetadata = options.applyMetadata !== false;
+		const applyIds = options.applyIds !== false;
+		const applyImages = options.applyImages !== false;
+		const applyLyrics = options.applyLyrics !== false;
+
+		if (applyMetadata) {
+			item.title = preview.title || item.title;
+			if (preview.sortTitle) item.sortTitle = preview.sortTitle;
+			if (preview.year) item.year = preview.year;
+			const nextMeta: Record<string, unknown> = { ...(item.metadata ?? {}) };
+			if (preview.overview) nextMeta.overview = preview.overview;
+			if (preview.genres.length > 0) nextMeta.genres = preview.genres;
+			item.metadata = nextMeta;
+			item.needsReview = false;
+			item.reviewReason = null;
+			item.matchConfidence = "high";
+			item.matchEvidence = "flixerdb";
+		}
+
+		if (applyIds) {
+			const mergedIds: Record<string, string> = { ...(item.providerIds ?? {}) };
+			for (const [k, v] of Object.entries(preview.externalIds)) {
+				const key = k.trim().toLowerCase();
+				if (PROVIDER_ID_PATTERN.test(key) && v.trim()) {
+					mergedIds[key] = v.trim().slice(0, MAX_PROVIDER_ID_LENGTH);
+				}
+			}
+			item.providerIds = mergedIds;
+		}
+
+		if (applyMetadata || applyIds) {
+			await this.dataSource.getRepository(MediaItem).save(item);
+		}
+
+		if (applyIds && item.type === "album" && preview.children && preview.children.length > 0) {
+			const childTracks = preview.children.filter((c) => c.kind === "track" || !c.kind);
+			const localTracks = await this.dataSource.getRepository(MediaItem).find({
+				where: { parentId: item.id, type: "track", isPlaceholder: false },
+			});
+			const norm = (s: string) => s.trim().toLowerCase();
+			for (const track of localTracks) {
+				const matchedChild =
+					childTracks.find((c) => norm(c.title) === norm(track.title)) ??
+					(track.episodeNumber
+						? childTracks.find(
+								(c) =>
+									c.trackNumber === track.episodeNumber &&
+									(c.discNumber === null || track.seasonNumber === null || c.discNumber === track.seasonNumber),
+							)
+						: undefined);
+				if (!matchedChild) continue;
+				const nextIds: Record<string, string> = { ...(track.providerIds ?? {}) };
+				let changed = false;
+				for (const [k, v] of Object.entries(matchedChild.externalIds)) {
+					const key = k.trim().toLowerCase();
+					if (PROVIDER_ID_PATTERN.test(key) && v.trim() && nextIds[key] !== v.trim()) {
+						nextIds[key] = v.trim().slice(0, MAX_PROVIDER_ID_LENGTH);
+						changed = true;
+					}
+				}
+				if (changed) {
+					track.providerIds = nextIds;
+					await this.dataSource.getRepository(MediaItem).save(track);
+				}
+			}
+		}
+
+		if (applyImages && preview.images.length > 0) {
+			const existingTypes = new Set(
+				(item.images ?? [])
+					.map((img) => (img as StoredImage).type)
+					.filter((t): t is string => typeof t === "string"),
+			);
+			const seenKinds = new Set<string>();
+			for (const img of preview.images) {
+				const kind = img.kind.toLowerCase();
+				if (!MEDIA_IMAGE_TYPES.includes(kind as (typeof MEDIA_IMAGE_TYPES)[number])) continue;
+				if (seenKinds.has(kind) || existingTypes.has(kind)) continue;
+				seenKinds.add(kind);
+				try {
+					const imgRes = await fetch(img.url, { signal: AbortSignal.timeout(15_000) });
+					if (!imgRes.ok) continue;
+					const buf = Buffer.from(await imgRes.arrayBuffer());
+					if (buf.length > 0 && buf.length <= MAX_MEDIA_IMAGE_BYTES) {
+						await this.addImage(id, kind, buf);
+					}
+				} catch {
+					// Ignore individual image download failures.
+				}
+			}
+		}
+
+		if (applyLyrics && this.cloudEntitlements && (item.type === "track" || item.type === "album")) {
+			const { apiUrl, token } = await this.cloudEntitlements.getFlixerDbCredentials();
+			if (item.type === "track") {
+				const artist = typeof item.metadata?.artist === "string" ? item.metadata.artist : typeof item.metadata?.albumArtist === "string" ? item.metadata.albumArtist : "";
+				const album = typeof item.metadata?.album === "string" ? item.metadata.album : "";
+				const durationMs = typeof item.technical?.durationMs === "number" ? item.technical.durationMs : 0;
+				const lrc = await this.fetchFlixerDbLyrics(apiUrl, token, item.title, artist, album, durationMs);
+				if (lrc) await this.saveTrackLyricsFromFlixerDb(item.id, lrc);
+			} else {
+				const tracks = await this.dataSource.getRepository(MediaItem).find({
+					where: { parentId: item.id, type: "track", isPlaceholder: false },
+				});
+				for (const track of tracks) {
+					const artist = typeof track.metadata?.artist === "string" ? track.metadata.artist : typeof track.metadata?.albumArtist === "string" ? track.metadata.albumArtist : "";
+					const durationMs = typeof track.technical?.durationMs === "number" ? track.technical.durationMs : 0;
+					const lrc = await this.fetchFlixerDbLyrics(apiUrl, token, track.title, artist, preview.title || item.title, durationMs);
+					if (lrc) await this.saveTrackLyricsFromFlixerDb(track.id, lrc);
+				}
+			}
+		}
+
+		return this.get(id);
 	}
 
 	private async find(id: string): Promise<MediaItem> {

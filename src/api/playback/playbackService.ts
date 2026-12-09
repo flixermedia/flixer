@@ -223,6 +223,32 @@ export class PlaybackService {
 		};
 	}
 
+	async openInternalTrackAudioUrl(itemId: string): Promise<string> {
+		const item = await this.dataSource.getRepository(MediaItem).findOneBy({ id: itemId });
+		if (!item || item.isPlaceholder || item.type !== "track" || !item.rootId || !item.relativePath) {
+			throw new NotFound("Track not found.");
+		}
+		const extension = extname(item.relativePath).toLowerCase();
+		const info = this.issue(
+			"flixer-ai",
+			{
+				id: item.id,
+				title: item.title,
+				container: extension.slice(1) || "mp3",
+				directPlay: true,
+				rootId: item.rootId,
+				relativePath: item.relativePath,
+			},
+			true,
+		);
+		const streamerInternal = (appConfig().get("streamerInternalUrl") || "http://streamer:8091").replace(/\/+$/, "");
+		const streamerPublic = (appConfig().get("streamerPublicUrl") || "").replace(/\/+$/, "");
+		const relativeStreamPath = streamerPublic && info.mediaSource.streamUrl.startsWith(streamerPublic)
+			? info.mediaSource.streamUrl.slice(streamerPublic.length)
+			: info.mediaSource.streamUrl;
+		return `${streamerInternal}${relativeStreamPath}`;
+	}
+
 	private async visibleNext(policy: Parameters<MediaAccessService["isVisible"]>[0], next: NextEpisode | null): Promise<NextEpisode | null> {
 		return next && (await this.access.isVisible(policy, next.id)) ? next : null;
 	}

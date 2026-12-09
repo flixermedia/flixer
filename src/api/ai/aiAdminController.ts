@@ -1,7 +1,7 @@
 import { Controller } from "@tsed/di";
 import { BadRequest } from "@tsed/exceptions";
 import { BodyParams, HeaderParams, PathParams } from "@tsed/platform-params";
-import { Get, Post, Put, Security } from "@tsed/schema";
+import { Delete, Get, Post, Put, Security } from "@tsed/schema";
 import { AuthService } from "../auth/authService.js";
 import { AiRecommendationCacheService } from "./aiRecommendationCacheService.js";
 import { AiAdminService } from "./aiAdminService.js";
@@ -49,5 +49,11 @@ export class AiAdminController {
 			throw new BadRequest("Invalid user ID.");
 		}
 		return this.ai.forceRefreshRecommendations(userId.toLowerCase());
+	}
+
+	@Delete("/karaoke/cache")
+	async clearKaraokeCache(@HeaderParams("authorization") authorization?: string) {
+		await this.authService.requireAdmin(authorization);
+		return this.ai.clearKaraokeCache();
 	}
 }

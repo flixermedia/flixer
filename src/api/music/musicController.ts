@@ -1,9 +1,12 @@
+import { Readable } from "node:stream";
 import { Controller } from "@tsed/di";
 import { NotFound } from "@tsed/exceptions";
-import { BodyParams, HeaderParams, PathParams, QueryParams } from "@tsed/platform-params";
+import type { PlatformContext } from "@tsed/platform-http";
+import { BodyParams, Context, HeaderParams, PathParams, QueryParams } from "@tsed/platform-params";
 import { Delete, Get, Patch, Post, Put, Security } from "@tsed/schema";
 import { MediaAccessService } from "../access/mediaAccessService.js";
 import { AuthService } from "../auth/authService.js";
+import { MusicKaraokeService } from "./musicKaraokeService.js";
 import { MusicQueueService } from "./musicQueueService.js";
 import { MusicRadioService } from "./musicRadioService.js";
 import { AddMusicQueueItemsRequest, MusicRadioQuery, ReorderMusicQueueRequest, ReplaceMusicQueueRequest, SaveQueueAsPlaylistRequest, UpdateMusicQueueStateRequest } from "./musicRequests.js";
@@ -24,6 +27,7 @@ export class MusicController {
 		private readonly access: MediaAccessService,
 		private readonly queue: MusicQueueService,
 		private readonly radio: MusicRadioService,
+		private readonly karaoke: MusicKaraokeService,
 	) {}
 
 	@Get("/queue")
@@ -103,5 +107,91 @@ export class MusicController {
 			excludeIds: query.excludeIds,
 		});
 		return { tracks };
+	}
+
+	@Post("/karaoke/:itemId/prepare")
+	async prepareKaraoke(
+		@PathParams("itemId") itemId: string,
+		@BodyParams() body?: { startSeconds?: number },
+		@HeaderParams("authorization") authorization?: string,
+	) {
+		const id = uuid(itemId, "Track");
+		const policy = await this.access.resolve(authorization);
+		await this.access.assertPlayable(policy, id);
+		const startSeconds = typeof body?.startSeconds === "number" && Number.isFinite(body.startSeconds) ? Math.max(0, body.startSeconds) : 0;
+		return this.karaoke.prepare(id, startSeconds);
+	}
+
+	@Get("/karaoke/:itemId/status")
+	async karaokeStatus(@PathParams("itemId") itemId: string, @HeaderParams("authorization") authorization?: string) {
+		const id = uuid(itemId, "Track");
+		const policy = await this.access.resolve(authorization);
+		await this.access.assertPlayable(policy, id);
+		return this.karaoke.status(id);
+	}
+
+	@Get("/karaoke/:itemId/stems/:stem")
+	async karaokeStem(
+		@PathParams("itemId") itemId: string,
+		@PathParams("stem") stem: string,
+		@Context() ctx: PlatformContext,
+		@QueryParams("token") token?: string,
+		@HeaderParams("authorization") authorization?: string,
+		@HeaderParams("range") range?: string,
+	) {
+		const id = uuid(itemId, "Track");
+		const authHeader = token ? `Bearer ${token}` : authorization;
+		const policy = await this.access.resolve(authHeader);
+		await this.access.assertPlayable(policy, id);
+		const upstream = await this.karaoke.openStemStream(id, stem, range);
+		const rawReply = ctx.response.raw as {
+			code?: (s: number) => void;
+			header?: (k: string, v: string) => void;
+			send?: (body: unknown) => void;
+		};
+		rawReply.code?.(upstream.status);
+		for (const header of ["content-type", "content-length", "content-range", "accept-ranges", "cache-control"]) {
+			const val = upstream.headers.get(header);
+			if (val) rawReply.header?.(header, val);
+		}
+		rawReply.header?.("access-control-allow-origin", "*");
+		rawReply.header?.("access-control-expose-headers", "Accept-Ranges, Content-Length, Content-Range");
+		if (!upstream.body) {
+			return rawReply.send ? rawReply.send(Buffer.alloc(0)) : Buffer.alloc(0);
+		}
+		const nodeStream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+		return rawReply.send ? rawReply.send(nodeStream) : nodeStream;
+	}
+
+	@Get("/karaoke/:itemId/chunks/:chunkIndex/:stem")
+	async karaokeChunk(
+		@PathParams("itemId") itemId: string,
+		@PathParams("chunkIndex") chunkIndex: number,
+		@PathParams("stem") stem: string,
+		@Context() ctx: PlatformContext,
+		@QueryParams("token") token?: string,
+		@HeaderParams("authorization") authorization?: string,
+	) {
+		const id = uuid(itemId, "Track");
+		const authHeader = token ? `Bearer ${token}` : authorization;
+		const policy = await this.access.resolve(authHeader);
+		await this.access.assertPlayable(policy, id);
+		const upstream = await this.karaoke.openChunkStream(id, Number(chunkIndex), stem);
+		const rawReply = ctx.response.raw as {
+			code?: (s: number) => void;
+			header?: (k: string, v: string) => void;
+			send?: (body: unknown) => void;
+		};
+		rawReply.code?.(upstream.status);
+		for (const header of ["content-type", "content-length", "cache-control"]) {
+			const val = upstream.headers.get(header);
+			if (val) rawReply.header?.(header, val);
+		}
+		rawReply.header?.("access-control-allow-origin", "*");
+		if (!upstream.body) {
+			return rawReply.send ? rawReply.send(Buffer.alloc(0)) : Buffer.alloc(0);
+		}
+		const nodeStream = Readable.fromWeb(upstream.body as Parameters<typeof Readable.fromWeb>[0]);
+		return rawReply.send ? rawReply.send(nodeStream) : nodeStream;
 	}
 }
