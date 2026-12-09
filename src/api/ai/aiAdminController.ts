@@ -56,4 +56,16 @@ export class AiAdminController {
 		await this.authService.requireAdmin(authorization);
 		return this.ai.clearKaraokeCache();
 	}
+
+	@Get("/gpu/status")
+	async gpuStatus(@HeaderParams("authorization") authorization?: string) {
+		await this.authService.requireAdmin(authorization);
+		return this.ai.gpuStatus();
+	}
+
+	@Post("/gpu/install")
+	async installGpuLibs(@HeaderParams("authorization") authorization?: string) {
+		await this.authService.requireAdmin(authorization);
+		return this.ai.installGpuLibs();
+	}
 }

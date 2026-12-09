@@ -31,6 +31,7 @@ import { LoggerControlSocket } from "./api/logger/loggerControlSocket.js";
 import { LoggerLocalBootstrapService } from "./api/logger/loggerLocalBootstrapService.js";
 import { LiveService } from "./live/liveService.js";
 import { KaraokeSocketServer } from "./api/music/karaokeSocketServer.js";
+import { AiGpuSocketServer } from "./api/ai/aiGpuSocketServer.js";
 import { LyricsSyncSocketServer } from "./api/admin/lyricsSyncSocketServer.js";
 import { PrioritySupportGateway } from "./api/cloud/prioritySupportGateway.js";
 import { MailDeliveryService } from "./api/mail/mailDeliveryService.js";
@@ -74,7 +75,7 @@ const fastifyPlugins = [
 
 @Configuration({
 	...config,
-	imports: [DefaultDataSource, RlsDataSource, JobScheduler, SentryService, LiveLogService, LoggerExportService, LoggerControlSocket, LoggerLocalBootstrapService, LiveService, KaraokeSocketServer, LyricsSyncSocketServer, PrioritySupportGateway, MailDeliveryService, MailInboundService, PartyGateway, ChatGateway, NotificationGateway, PlaybackRemoteService],
+	imports: [DefaultDataSource, RlsDataSource, JobScheduler, SentryService, LiveLogService, LoggerExportService, LoggerControlSocket, LoggerLocalBootstrapService, LiveService, KaraokeSocketServer, AiGpuSocketServer, LyricsSyncSocketServer, PrioritySupportGateway, MailDeliveryService, MailInboundService, PartyGateway, ChatGateway, NotificationGateway, PlaybackRemoteService],
 	acceptMimes: ["application/json"],
 	httpPort: process.env.PORT || 8083,
 	httpsPort: false, // CHANGE

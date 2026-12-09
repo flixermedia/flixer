@@ -29,6 +29,17 @@ export interface AiAdminConfiguration {
 	karaokeCacheMaxGb: number;
 }
 
+export interface AiGpuStatus {
+	gpuDetected: boolean;
+	installed: boolean;
+	aiAllowed: boolean;
+	status: "not_needed" | "not_installed" | "installing" | "ready" | "failed";
+	progress: number;
+	stage: string;
+	error: string | null;
+	requiresRestart: boolean;
+}
+
 @Injectable()
 export class AiAdminService {
 
@@ -136,6 +147,14 @@ export class AiAdminService {
 
 	async runtimeConfiguration(): Promise<AiAdminConfiguration> {
 		return this.configuration();
+	}
+
+	async gpuStatus(): Promise<AiGpuStatus> {
+		return this.callAi<AiGpuStatus>("/admin/gpu/status");
+	}
+
+	async installGpuLibs(): Promise<AiGpuStatus> {
+		return this.callAi<AiGpuStatus>("/admin/gpu/install", {}, 30_000);
 	}
 
 	async clearKaraokeCache(): Promise<{ cleared: boolean; removedTracks: number }> {
