@@ -226,6 +226,7 @@ services:
             PORT: 8094
             DATA_DIR: /data
             MODELS_DIR: /data/ai/models
+            NUMBA_CACHE_DIR: /tmp/numba_cache
             FLIXER_URL: http://api:8081
             FLIXER_INTERNAL_TOKEN_FILE: /run/flixer-secrets/app-secret
             FLIXER_LOGGER_CONTROL_SOCKET: /run/flixer-secrets/logger-control.sock
