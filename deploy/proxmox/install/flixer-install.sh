@@ -182,6 +182,13 @@ if [ -d /etc/sudoers.d ]; then
   chmod 0440 /etc/sudoers.d/flixer-mounts
 fi
 
+if [ -x /opt/flixer/node/bin/node ] && [ ! -e /usr/local/bin/node ]; then
+  ln -sf /opt/flixer/node/bin/node /usr/local/bin/node
+fi
+if curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp; then
+  chmod +x /usr/local/bin/yt-dlp
+fi
+
 cp /usr/share/flixer/nginx/flixer.conf /etc/nginx/sites-available/flixer.conf
 ln -sf /etc/nginx/sites-available/flixer.conf /etc/nginx/sites-enabled/flixer.conf
 rm -f /etc/nginx/sites-enabled/default

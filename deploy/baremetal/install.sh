@@ -284,6 +284,16 @@ if [ -d /etc/sudoers.d ] && ! $DRY_RUN; then
     as_root chmod 0440 /etc/sudoers.d/flixer-mounts
 fi
 
+if ! $DRY_RUN; then
+    if [ -x /opt/flixer/node/bin/node ] && [ ! -e /usr/local/bin/node ]; then
+        as_root ln -sf /opt/flixer/node/bin/node /usr/local/bin/node
+    fi
+    if curl -fsSL https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /tmp/yt-dlp.new 2>/dev/null; then
+        as_root install -m 0755 /tmp/yt-dlp.new /usr/local/bin/yt-dlp
+        rm -f /tmp/yt-dlp.new
+    fi
+fi
+
 info "Configuring Nginx"
 NGINX_SITE_SRC="/usr/share/flixer/nginx/flixer.conf"
 if [ -f "$NGINX_SITE_SRC" ] && ! $DRY_RUN; then
