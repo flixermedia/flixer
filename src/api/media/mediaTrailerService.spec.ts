@@ -27,7 +27,7 @@ describe("MediaTrailerService", () => {
 		["series", "tv"],
 	])("resolves %s trailers via TMDB %s", async (type, providerType) => {
 		const { service, metadata } = setup({ type, providerIds: { tmdb: "42" }, isPlaceholder: false });
-		await expect(service.trailer("item", "Bearer token")).resolves.toEqual({ key: null, name: "Official trailer", streamUrl: "/streamer/trailer/token" });
+		await expect(service.trailer("item", "Bearer token")).resolves.toEqual({ key: "abcdefghijk", name: "Official trailer", streamUrl: "/streamer/trailer/token" });
 		expect(metadata.trailer).toHaveBeenCalledWith(providerType, "42");
 	});
 

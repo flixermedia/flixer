@@ -40,9 +40,14 @@ export class MediaTrailerService {
 			}
 			const trailer = await this.metadata.trailer(item.type === "movie" ? "movie" : "tv", tmdbId);
 			if (!trailer) return null;
-			const url = await this.cache.remoteUrl(trailer.key);
-			if (enabled) this.cache.queue(id, tmdbId, trailer.key, item.rootId, item.relativePath);
-			return { key: null, name: trailer.name, streamUrl: this.playback.issueRemoteTrailer(policy.userId, item, url) };
+			try {
+				const url = await this.cache.remoteUrl(trailer.key);
+				if (enabled) this.cache.queue(id, tmdbId, trailer.key, item.rootId, item.relativePath);
+				return { key: trailer.key, name: trailer.name, streamUrl: this.playback.issueRemoteTrailer(policy.userId, item, url) };
+			} catch {
+				if (enabled) this.cache.queue(id, tmdbId, trailer.key, item.rootId, item.relativePath);
+				return { key: trailer.key, name: trailer.name };
+			}
 		}
 
 		const remote = await this.dataSource.getRepository(RemoteMediaItem).findOneBy({ id, available: true });
@@ -57,7 +62,7 @@ export class MediaTrailerService {
 		if (!trailer) return null;
 		try {
 			const url = await this.cache.remoteUrl(trailer.key);
-			return { key: null, name: trailer.name, streamUrl: this.playback.issueRemoteTrailer(policy.userId, remote, url) };
+			return { key: trailer.key, name: trailer.name, streamUrl: this.playback.issueRemoteTrailer(policy.userId, remote, url) };
 		} catch {
 			return { key: trailer.key, name: trailer.name };
 		}
