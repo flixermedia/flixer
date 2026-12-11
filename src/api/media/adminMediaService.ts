@@ -979,6 +979,26 @@ export class AdminMediaService {
 					.filter((line) => line.length > 0 && !/^\[(ti|ar|al|au|by|offset|length|re|ve):.*\]$/i.test(line))
 					.join("\n");
 				const durationMs = typeof item.technical?.durationMs === "number" && item.technical.durationMs > 0 ? Math.round(item.technical.durationMs) : 0;
+				let artist =
+					(typeof item.metadata?.artist === "string" && item.metadata.artist.trim()) ||
+					(typeof item.metadata?.albumArtist === "string" && item.metadata.albumArtist.trim()) ||
+					(typeof parent?.metadata?.artist === "string" && parent.metadata.artist.trim()) ||
+					(typeof parent?.metadata?.albumArtist === "string" && parent.metadata.albumArtist.trim()) ||
+					"";
+				if (!artist && parent?.parentId) {
+					const grandParent = await this.dataSource.getRepository(MediaItem).findOneBy({ id: parent.parentId }).catch(() => null);
+					if (grandParent?.title?.trim()) {
+						artist = grandParent.title.trim();
+					}
+				}
+				const album =
+					(typeof item.metadata?.album === "string" && item.metadata.album.trim()) ||
+					parent?.title?.trim() ||
+					"";
+				const extra: Record<string, string> = {
+					...(album ? { album } : {}),
+					...(artist ? { artist } : {}),
+				};
 
 				const res = await fetch(`${apiUrl.replace(/\/+$/, "")}/v1/contribute/item`, {
 					method: "POST",
@@ -994,6 +1014,7 @@ export class AdminMediaService {
 						...(item.episodeNumber ? { trackNumber: item.episodeNumber } : {}),
 						...(item.seasonNumber ? { discNumber: item.seasonNumber } : {}),
 						...(Object.keys(parentExternalIds).length > 0 ? { parentExternalIds } : {}),
+						...(Object.keys(extra).length > 0 ? { extra } : {}),
 						externalIds,
 						lyrics: {
 							source: "flixer-admin",
@@ -1005,12 +1026,16 @@ export class AdminMediaService {
 					signal: AbortSignal.timeout(8_000),
 				});
 				if (res.ok) {
-					flixerDbUpdated = true;
 					const updated = (await res.json().catch(() => null)) as { slug?: string; shortId?: string; id?: string } | null;
 					const returnedFlixerId = updated?.slug || updated?.shortId || updated?.id;
-					if (returnedFlixerId && item.providerIds?.flixer !== returnedFlixerId) {
-						item.providerIds = { ...(item.providerIds ?? {}), flixer: returnedFlixerId };
-						await this.dataSource.getRepository(MediaItem).save(item).catch(() => undefined);
+					if (returnedFlixerId) {
+						flixerDbUpdated = true;
+						if (item.providerIds?.flixer !== returnedFlixerId) {
+							item.providerIds = { ...(item.providerIds ?? {}), flixer: returnedFlixerId };
+							await this.dataSource.getRepository(MediaItem).save(item).catch(() => undefined);
+						}
+					} else {
+						flixerDbError = "Track or album could not be matched on FlixerDB.";
 					}
 				} else {
 					const errText = await res.text().catch(() => "");
