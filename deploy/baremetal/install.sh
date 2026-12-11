@@ -221,6 +221,24 @@ if [ -f "$DATA_PATH/logs/logger/tls.crt" ]; then
 fi
 
 info "Configuring PostgreSQL database"
+if ! $DRY_RUN && command -v pg_lsclusters >/dev/null 2>&1; then
+    PG_VER="$(pg_lsclusters -h 2>/dev/null | awk 'NR==1 {print $1}')"
+    if [ -n "$PG_VER" ] && [ ! -f "$DATA_PATH/database/PG_VERSION" ]; then
+        as_root systemctl stop postgresql || true
+        as_root mkdir -p "$DATA_PATH/database"
+        if [ -f "/var/lib/postgresql/$PG_VER/main/PG_VERSION" ]; then
+            as_root cp -a "/var/lib/postgresql/$PG_VER/main/." "$DATA_PATH/database/"
+            as_root rm -rf "/var/lib/postgresql/$PG_VER/main"
+        else
+            as_root chown postgres:postgres "$DATA_PATH/database"
+            as_root su - postgres -c "/usr/lib/postgresql/$PG_VER/bin/initdb -D '$DATA_PATH/database'"
+        fi
+        as_root chown -R postgres:postgres "$DATA_PATH/database"
+        as_root chmod 0700 "$DATA_PATH/database"
+        as_root mkdir -p "/etc/postgresql/$PG_VER/main/conf.d"
+        printf "data_directory = '%s/database'\n" "$DATA_PATH" | as_root tee "/etc/postgresql/$PG_VER/main/conf.d/99-flixer-data-dir.conf" >/dev/null
+    fi
+fi
 as_root systemctl enable --now postgresql
 if command -v psql >/dev/null 2>&1 && ! $DRY_RUN; then
     su - postgres -c "psql -tc \"SELECT 1 FROM pg_roles WHERE rolname='flixer'\" | grep -q 1 || psql -c \"CREATE USER flixer WITH SUPERUSER PASSWORD 'flixer';\""

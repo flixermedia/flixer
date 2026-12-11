@@ -130,6 +130,24 @@ chown flixer:flixer "$DATA_PATH/logs/logger/tls.crt" "$DATA_PATH/logs/logger/tls
 cp "$DATA_PATH/logs/logger/tls.crt" /run/flixer-secrets/logger-ca.crt
 chmod 0644 /run/flixer-secrets/logger-ca.crt
 
+PG_VER="$(pg_lsclusters -h 2>/dev/null | awk 'NR==1 {print $1}')"
+if [ -n "$PG_VER" ] && [ ! -f "$DATA_PATH/database/PG_VERSION" ]; then
+  systemctl stop postgresql || true
+  mkdir -p "$DATA_PATH/database"
+  if [ -f "/var/lib/postgresql/$PG_VER/main/PG_VERSION" ]; then
+    cp -a "/var/lib/postgresql/$PG_VER/main/." "$DATA_PATH/database/"
+    rm -rf "/var/lib/postgresql/$PG_VER/main"
+  else
+    chown postgres:postgres "$DATA_PATH/database"
+    su - postgres -c "/usr/lib/postgresql/$PG_VER/bin/initdb -D '$DATA_PATH/database'"
+  fi
+  chown -R postgres:postgres "$DATA_PATH/database"
+  chmod 0700 "$DATA_PATH/database"
+  mkdir -p "/etc/postgresql/$PG_VER/main/conf.d"
+  printf "data_directory = '%s/database'\n" "$DATA_PATH" >"/etc/postgresql/$PG_VER/main/conf.d/99-flixer-data-dir.conf"
+  systemctl start postgresql
+fi
+
 su - postgres -c "psql -tc \"SELECT 1 FROM pg_roles WHERE rolname='flixer'\" | grep -q 1 || psql -c \"CREATE USER flixer WITH SUPERUSER PASSWORD 'flixer';\""
 su - postgres -c "psql -c \"ALTER USER flixer WITH SUPERUSER;\""
 su - postgres -c "psql -tc \"SELECT 1 FROM pg_database WHERE datname='flixer'\" | grep -q 1 || psql -c \"CREATE DATABASE flixer OWNER flixer;\""
