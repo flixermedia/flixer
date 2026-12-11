@@ -7,25 +7,33 @@ const REPOS = ["flixer", "flixer-web", "flixer-streamer", "flixer-indexer", "fli
 
 function parseArgs(argv) {
 	let watch = false;
+	let dev = false;
 	let intervalSeconds = 15;
-	let branch = "dev";
-	let workflow = "dev-build.yml";
+	let branchOverride;
+	let workflowOverride;
 
 	for (let i = 0; i < argv.length; i += 1) {
 		const arg = argv[i];
 		if (arg === "--watch" || arg === "-w") {
 			watch = true;
+		} else if (arg === "--dev" || arg === "-d") {
+			dev = true;
+		} else if (arg === "--main") {
+			dev = false;
 		} else if (arg === "--interval" && argv[i + 1]) {
 			const parsed = Number(argv[++i]);
 			if (Number.isFinite(parsed) && parsed >= 3) {
 				intervalSeconds = parsed;
 			}
 		} else if (arg === "--branch" && argv[i + 1]) {
-			branch = argv[++i];
+			branchOverride = argv[++i];
 		} else if (arg === "--workflow" && argv[i + 1]) {
-			workflow = argv[++i];
+			workflowOverride = argv[++i];
 		}
 	}
+
+	const branch = branchOverride ?? (dev ? "dev" : "main");
+	const workflow = workflowOverride ?? (dev ? "dev-build.yml" : "release.yml");
 
 	return { watch, intervalSeconds, branch, workflow };
 }
