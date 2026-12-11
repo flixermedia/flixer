@@ -424,6 +424,13 @@ describe("AdminMediaService", () => {
 			expect(contributed.flixerDbUpdated).toBe(true);
 			expect(fetchSpy).toHaveBeenCalledTimes(1);
 			expect(track.providerIds).toEqual({ flixer: "tr123-test-track" });
+
+			const wordSynced = await service.saveTrackLyrics(track.id, "[00:01.00] <00:01.10>Hello <00:01.50>world", { contributeToFlixerDb: true });
+			expect(wordSynced.flixerDbUpdated).toBe(true);
+			expect(fetchSpy).toHaveBeenCalledTimes(2);
+			const wordPayload = JSON.parse(String(fetchSpy.mock.calls[1][1]?.body));
+			expect(wordPayload.lyrics.syncedLrc).toBe("[00:01.00] <00:01.10>Hello <00:01.50>world");
+			expect(wordPayload.lyrics.plainText).toBe("Hello world");
 		} finally {
 			vi.unstubAllGlobals();
 		}

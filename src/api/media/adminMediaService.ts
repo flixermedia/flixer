@@ -997,7 +997,7 @@ export class AdminMediaService {
 						externalIds,
 						lyrics: {
 							source: "flixer-admin",
-							...(status === "synced" ? { syncedLrc: normalized.trim() } : {}),
+							...(status === "synced" || status === "word_synced" ? { syncedLrc: normalized.trim() } : {}),
 							...(plainText ? { plainText } : {}),
 							...(durationMs > 0 ? { durationMs } : {}),
 						},
