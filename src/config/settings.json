@@ -157,6 +157,11 @@
 		"isPublic": false
 	},
 	{
+		"key": "updates_channel",
+		"defaultValue": "stable",
+		"isPublic": false
+	},
+	{
 		"key": "updates_check_enabled",
 		"defaultValue": true,
 		"isPublic": false
