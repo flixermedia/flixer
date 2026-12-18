@@ -50,7 +50,7 @@ describe("cached trailer playback", () => {
 		const service = new PlaybackService({} as AuthService, {} as MediaLibrariesService, {} as MediaRootsService, {} as MediaSegmentsService, {} as DataSource, {} as GuideService, {} as MediaAccessService, {} as EntitlementService);
 		const url = "https://r1.googlevideo.com/video?signature=test";
 		const stream = service.issueRemoteTrailer("viewer", { id: "item", title: "Movie" } as MediaItem, url);
-		expect(stream).toContain("/streamer/trailer/");
+		expect(stream).toContain("/streamer/api/v1/trailers/");
 		const [header, payload, signature] = stream.split("/").at(-1)!.split(".");
 		expect(signature).toBe(createHmac("sha256", secret).update(`${header}.${payload}`).digest("base64url"));
 		const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));

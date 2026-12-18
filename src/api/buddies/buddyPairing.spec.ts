@@ -54,7 +54,7 @@ describe("BuddyPairingService", () => {
 		const ts = String(Date.now());
 		const nonce = "nonce-abc-1234";
 		const body = JSON.stringify({ inviteToken: "tok", identity: remoteIdentity });
-		const sig = signEd25519(remoteKeys.privateKey, buildCanonicalRequestString("POST", "/api/federation/v1/pair/request", ts, nonce, body));
+		const sig = signEd25519(remoteKeys.privateKey, buildCanonicalRequestString("POST", "/api/v1/federation/pair/request", ts, nonce, body));
 
 		await expect(
 			service.handleIncomingPairRequest(
@@ -110,7 +110,7 @@ describe("BuddyPairingService", () => {
 		const ts = String(Date.now());
 		const nonce = "nonce-fresh-1234";
 		const body = JSON.stringify({ inviteToken: rawToken, identity: remoteIdentity });
-		const sig = signEd25519(remoteKeys.privateKey, buildCanonicalRequestString("POST", "/api/federation/v1/pair/request", ts, nonce, body));
+		const sig = signEd25519(remoteKeys.privateKey, buildCanonicalRequestString("POST", "/api/v1/federation/pair/request", ts, nonce, body));
 
 		await expect(
 			service.handleIncomingPairRequest(

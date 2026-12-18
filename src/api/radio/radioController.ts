@@ -84,7 +84,7 @@ export class RadioController {
 				genres: s.genres,
 				artists: s.artists,
 				pauseWhenIdle: s.pauseWhenIdle,
-				posterUrl: `/api/radio/stations/${encodeURIComponent(s.id)}/poster?v=${s.updatedAt.getTime()}`,
+				posterUrl: `/api/v1/radio/stations/${encodeURIComponent(s.id)}/poster?v=${s.updatedAt.getTime()}`,
 				nowPlaying: this.broadcast.getNowPlaying(s.id, s.name, s.description),
 			})),
 		};

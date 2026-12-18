@@ -113,9 +113,9 @@ describe("BackupService", () => {
 	});
 
 	it("does not offer restore through a development-mode updater", async () => {
-		updater.call.mockResolvedValue(new Response(JSON.stringify({ mode: "development", state: { run: null } }), { status: 200 }));
+		updater.call.mockResolvedValue(new Response(JSON.stringify({ data: { mode: "development", state: { run: null } } }), { status: 200 }));
 		expect(await service.status()).toMatchObject({ updaterReachable: true, canRestore: false });
-		updater.call.mockResolvedValue(new Response(JSON.stringify({ mode: "compose", state: { run: null } }), { status: 200 }));
+		updater.call.mockResolvedValue(new Response(JSON.stringify({ data: { mode: "compose", state: { run: null } } }), { status: 200 }));
 		expect(await service.status()).toMatchObject({ updaterReachable: true, canRestore: true });
 	});
 
@@ -183,7 +183,7 @@ describe("BackupService", () => {
 	});
 
 	it("refuses to back up while the updater is restoring", async () => {
-		updater.call.mockImplementation(async () => new Response(JSON.stringify({ state: { run: { kind: "restore", status: "running" } } })));
+		updater.call.mockImplementation(async () => new Response(JSON.stringify({ data: { state: { run: { kind: "restore", status: "running" } } } })));
 		await expect(service.create()).rejects.toThrow(/restore is running/);
 		expect((await service.status()).run).toMatchObject({ kind: "restore" });
 		await expect(service.remove("flixer-20260101T000000Z.flxbak")).rejects.toThrow(/restore is running/);
@@ -303,14 +303,14 @@ describe("BackupService", () => {
 		it("maps updater errors", async () => {
 			mkdirSync(dir(), { recursive: true });
 			writeFileSync(join(dir(), name), "x");
-			updater.call.mockResolvedValueOnce(new Response(JSON.stringify({ error: "busy now", code: "busy" }), { status: 409 }));
+			updater.call.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "busy", message: "busy now" } }), { status: 409 }));
 			await expect(service.restore(name, undefined)).rejects.toMatchObject({ status: 409 });
-			updater.call.mockResolvedValueOnce(new Response(JSON.stringify({ error: "backup passphrase is incorrect", code: "bad_passphrase" }), { status: 400 }));
+			updater.call.mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: "bad_passphrase", message: "backup passphrase is incorrect" } }), { status: 400 }));
 			await expect(service.restore(name, "nope")).rejects.toMatchObject({ status: 400, message: "backup passphrase is incorrect" });
-			updater.call.mockResolvedValueOnce(new Response(JSON.stringify({ id: "r1", kind: "restore", status: "running" }), { status: 202 }));
+			updater.call.mockResolvedValueOnce(new Response(JSON.stringify({ data: { id: "r1", kind: "restore", status: "running" } }), { status: 202 }));
 			await expect(service.restore(name, "pw")).resolves.toMatchObject({ kind: "restore" });
 			const [path, init] = updater.call.mock.calls.at(-1)!;
-			expect(path).toBe(`/v1/backups/${name}/restore`);
+			expect(path).toBe(`/api/v1/backups/${name}/restore`);
 			expect(JSON.parse(init.body)).toEqual({ databaseUrl: "postgres://user:pw@db:5432/flixer", passphrase: "pw" });
 		});
 	});

@@ -38,4 +38,30 @@ export type FlixerApiClient = GeneratedOperations & {
     request<T = unknown>(config: AxiosRequestConfig): Promise<AxiosResponse<T>>;
 };
 export declare function createFlixerApiClient(axiosInstance?: AxiosInstance): FlixerApiClient;
+export interface FlixerApiErrorPayload {
+    code: string;
+    message: string;
+    details?: unknown;
+}
+export interface FlixerApiEnvelope<T, M = Record<string, unknown>> {
+    data: T;
+    meta?: M;
+}
+/** Extracts `data` from a standardized `{ data, meta? }` API envelope, or throws on `{ error }`. */
+export declare function unwrapEnvelope<T>(payload: unknown): T;
+export interface WsTunnelOptions {
+    url: string;
+    getToken: () => string | null | undefined | Promise<string | null | undefined>;
+    WebSocketImpl?: typeof WebSocket;
+    reconnectDelayMs?: number;
+    onStatusChange?: (connected: boolean) => void;
+}
+export interface WsTunnelClient {
+    subscribe(channel: string, onEvent: (data: unknown) => void): () => void;
+    send(channel: string, payload: unknown): void;
+    connect(): void;
+    close(): void;
+}
+/** Framework-agnostic multiplexed `/api/v1/ws` tunnel client with auth, reconnect, and channel re-subscription. */
+export declare function createWsTunnel(options: WsTunnelOptions): WsTunnelClient;
 export {};

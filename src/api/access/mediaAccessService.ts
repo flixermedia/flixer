@@ -3,6 +3,7 @@ import { BadRequest, Forbidden, NotFound, TooManyRequests } from "@tsed/exceptio
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { DataSource, type SelectQueryBuilder, type ObjectLiteral } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { runWithoutRls } from "../../datasources/rlsContext.js";
 import { MediaItem } from "../../entities/mediaItem.entity.js";
 import { MediaLibrary } from "../../entities/mediaLibrary.entity.js";
 import { Setting } from "../../entities/setting.entity.js";
@@ -186,7 +187,7 @@ export class MediaAccessService {
 	}
 
 	async displayMode(): Promise<RestrictedDisplay> {
-		const setting = await this.dataSource.getRepository(Setting).findOneBy({ key: "restricted_media_display" });
+		const setting = await runWithoutRls(() => this.dataSource.getRepository(Setting).findOneBy({ key: "restricted_media_display" }));
 		return setting?.value === "locked" ? "locked" : "hidden";
 	}
 

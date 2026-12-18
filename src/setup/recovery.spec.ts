@@ -17,7 +17,7 @@ describe("setup recovery", () => {
 	let saved: Record<string, string | undefined>;
 	const probes: Probes = { database: async () => ({ ok: true, hasUsers: true }), redis: async () => ({ ok: true }), http: async () => ({ ok: true }) };
 
-	const call = (method: string, path: string, body: unknown = {}, code?: string) => handleSetupRequest(method, `/api/setup${path}`, body, { isAdmin: async () => false, adminExists: async () => false, recoveryCode: code, probes });
+	const call = (method: string, path: string, body: unknown = {}, code?: string) => handleSetupRequest(method, `/api/v1/setup${path}`, body, { isAdmin: async () => false, adminExists: async () => false, recoveryCode: code, probes });
 
 	beforeEach(() => {
 		directory = mkdtempSync(join(tmpdir(), "flixer-recovery-"));
@@ -107,7 +107,7 @@ describe("setup recovery", () => {
 			updateRuntime({ mode: "ready", database: "ok" });
 			store.setSetupState("in_progress");
 		});
-		const locked = (method: string, path: string, code?: string) => handleSetupRequest(method, `/api/setup${path}`, {}, { isAdmin: async () => false, adminExists: async () => true, recoveryCode: code, probes });
+		const locked = (method: string, path: string, code?: string) => handleSetupRequest(method, `/api/v1/setup${path}`, {}, { isAdmin: async () => false, adminExists: async () => true, recoveryCode: code, probes });
 
 		it("keeps setup locked without a key and accepts only the right one", async () => {
 			expect((await locked("GET", "/progress"))?.status).toBe(403);

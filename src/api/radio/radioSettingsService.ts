@@ -2,6 +2,7 @@ import { Inject, Injectable } from "@tsed/di";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { DataSource, In } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { runWithoutRls } from "../../datasources/rlsContext.js";
 import { Setting } from "../../entities/setting.entity.js";
 
 export type RadioDjPersona = "energetic" | "chill" | "classic_fm" | "custom";
@@ -98,7 +99,7 @@ export class RadioSettingsService {
 	constructor(@Inject(DefaultDataSource) private readonly dataSource: DataSource) {}
 
 	async getConfig(): Promise<RadioConfig> {
-		const rows = await this.dataSource.getRepository(Setting).findBy({ key: In([...RADIO_SETTING_KEYS]) });
+		const rows = await runWithoutRls(() => this.dataSource.getRepository(Setting).findBy({ key: In([...RADIO_SETTING_KEYS]) }));
 		const map = new Map(rows.map((r) => [r.key, r.value]));
 		const personaRaw = map.get("radio_dj_persona");
 		const persona: RadioDjPersona = personaRaw === "chill" || personaRaw === "classic_fm" || personaRaw === "custom" ? personaRaw : "energetic";
@@ -171,7 +172,7 @@ export class RadioSettingsService {
 	}
 
 	async getRtmpPublicUrl(): Promise<string> {
-		const row = await this.dataSource.getRepository(Setting).findOneBy({ key: "radio_rtmp_public_url" });
+		const row = await runWithoutRls(() => this.dataSource.getRepository(Setting).findOneBy({ key: "radio_rtmp_public_url" }));
 		return typeof row?.value === "string" ? row.value.trim().replace(/\/+$/, "") : "";
 	}
 }

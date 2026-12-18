@@ -7,7 +7,7 @@ import { AiLoggerController } from "./aiLoggerController.js";
 import { LoggerService } from "./loggerService.js";
 
 const secret = "test-shared-secret-with-at-least-32-bytes";
-const path = "/api/internal/ai/logger-configuration";
+const path = "/api/v1/internal/ai/logger-configuration";
 const originalSecret = process.env.APP_SECRET;
 
 describe("AI logger configuration endpoint", () => {

@@ -9,10 +9,10 @@ import { INDEXER_SIGNATURE_HEADER, INDEXER_TIMESTAMP_HEADER, verifyIndexerReques
 import { LoggerService, type LoggerProducer } from "./loggerService.js";
 
 const paths: Record<string, { app: LoggerProducer; ai?: true }> = {
-	"/api/internal/logger/indexer": { app: "flixer-indexer" },
-	"/api/internal/logger/streamer": { app: "flixer-streamer" },
-	"/api/internal/logger/updater": { app: "flixer-updater" },
-	"/api/internal/ai/logger-configuration": { app: "flixer-ai", ai: true },
+	"/api/v1/internal/logger/indexer": { app: "flixer-indexer" },
+	"/api/v1/internal/logger/streamer": { app: "flixer-streamer" },
+	"/api/v1/internal/logger/updater": { app: "flixer-updater" },
+	"/api/v1/internal/ai/logger-configuration": { app: "flixer-ai", ai: true },
 };
 
 function header(req: IncomingMessage, name: string): string | undefined {

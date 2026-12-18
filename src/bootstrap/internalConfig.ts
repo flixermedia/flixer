@@ -12,7 +12,7 @@ export interface IndexerRuntimeConfig {
 }
 
 export function internalConfigPath(service: InternalConfigService): string {
-	return `/api/internal/config/${service}`;
+	return `/api/v1/internal/config/${service}`;
 }
 
 export function isInternalConfigService(value: string): value is InternalConfigService {

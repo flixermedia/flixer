@@ -10,7 +10,7 @@ import { AiAdminService } from "./aiAdminService.js";
 import { AiRecommendationCacheService } from "./aiRecommendationCacheService.js";
 import { AI_SIGNATURE_HEADER, AI_TIMESTAMP_HEADER, canonicalAiJson, verifyAiRequest } from "./aiAuth.js";
 
-const PREFIX = "/api/internal/ai";
+const PREFIX = "/api/v1/internal/ai";
 
 /** Provides minimal recommendation data to the signed flixer-ai service. */
 @Controller("/internal/ai")

@@ -6,12 +6,12 @@ import { AuthService } from "../auth/authService.js";
 import { LoggerService } from "./loggerService.js";
 
 const paths = {
-	recent: "/api/logs",
-	stats: "/api/logs/stats",
-	sources: "/api/logs/sources",
-	errors: "/api/logs/errors",
-	stream: "/api/logs/stream",
-	search: "/api/logs/search",
+	recent: "/api/v1/logs",
+	stats: "/api/v1/logs/stats",
+	sources: "/api/v1/logs/sources",
+	errors: "/api/v1/logs/errors",
+	stream: "/api/v1/logs/stream",
+	search: "/api/v1/logs/search",
 } as const;
 type QueryKind = keyof typeof paths;
 type Ticket = { endpoint: string; token: string; expiresAt: string };

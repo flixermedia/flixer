@@ -141,9 +141,9 @@ describe("AiAdminService", () => {
 
 		const [url, options] = fetch.mock.calls[0] as [URL, RequestInit];
 		const timestamp = new Headers(options.headers).get("x-flixer-ai-timestamp");
-		expect(url).toEqual(new URL("/admin/config", "http://ai:8094/"));
+		expect(url).toEqual(new URL("/api/v1/admin/config", "http://ai:8094/"));
 		expect(options.body).toBe(body);
-		expect(new Headers(options.headers).get("x-flixer-ai-signature")).toBe(aiSignature(secret, timestamp ?? "", "POST", "/admin/config", Buffer.from(body)));
+		expect(new Headers(options.headers).get("x-flixer-ai-signature")).toBe(aiSignature(secret, timestamp ?? "", "PUT", "/api/v1/admin/config", Buffer.from(body)));
 	});
 
 	it("forces a fresh recommendation request for an administrator-selected user", async () => {
@@ -168,7 +168,7 @@ describe("AiAdminService", () => {
 		await expect(service.forceRefreshRecommendations(userId)).resolves.toEqual(result);
 		const [url, options] = fetch.mock.calls[0] as [URL, RequestInit];
 		const timestamp = new Headers(options.headers).get("x-flixer-ai-timestamp");
-		const path = `/admin/users/${userId}/recommendations/refresh`;
+		const path = `/api/v1/admin/users/${userId}/recommendations/refresh`;
 		expect(url).toEqual(new URL(path, "http://ai:8094/"));
 		expect(new Headers(options.headers).get("x-flixer-ai-signature")).toBe(aiSignature(secret, timestamp ?? "", "POST", path, Buffer.from("{}")));
 		expect(options.signal).toBeDefined();

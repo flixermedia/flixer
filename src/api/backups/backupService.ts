@@ -236,14 +236,14 @@ export class BackupService {
 		if (!token) {
 			throw new BadRequest("Restoring is not available yet: Flixer has no app secret to authenticate with the updater. Finish the setup wizard first.");
 		}
-		const response = await this.updater.call(`/v1/backups/${encodeURIComponent(name)}/restore`, {
+		const response = await this.updater.call(`/api/v1/backups/${encodeURIComponent(name)}/restore`, {
 			method: "POST",
 			body: JSON.stringify({ databaseUrl: this.databaseUrl(), ...(passphrase ? { passphrase } : {}) }),
 		});
 		if (response.status !== 202) {
-			const body = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
-			const message = body.error ?? `The updater answered ${response.status}.`;
-			if (response.status === 409 || body.code === "busy") {
+			const body = (await response.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
+			const message = body.error?.message ?? `The updater answered ${response.status}.`;
+			if (response.status === 409 || body.error?.code === "busy") {
 				throw new Conflict(message);
 			}
 			if (response.status === 404) {
@@ -251,7 +251,8 @@ export class BackupService {
 			}
 			throw new BadRequest(message);
 		}
-		return (await response.json()) as BackupRun;
+		const payload = (await response.json()) as { data: BackupRun };
+		return payload.data;
 	}
 
 	async remove(name: string): Promise<void> {
@@ -389,11 +390,12 @@ export class BackupService {
 			return { reachable: false, run: null };
 		}
 		try {
-			const response = await this.updater.call("/v1/status", { timeoutMs: UPDATER_STATUS_TIMEOUT_MS });
+			const response = await this.updater.call("/api/v1/system/status", { timeoutMs: UPDATER_STATUS_TIMEOUT_MS });
 			if (!response.ok) {
 				return { reachable: false, run: null };
 			}
-			const body = (await response.json()) as { mode?: string; state?: { run?: BackupRun | null } };
+			const raw = (await response.json()) as { data?: { mode?: string; state?: { run?: BackupRun | null } } };
+			const body = raw.data ?? {};
 			return { reachable: true, run: body.state?.run ?? null, mode: body.mode };
 		} catch {
 			return { reachable: false, run: null };

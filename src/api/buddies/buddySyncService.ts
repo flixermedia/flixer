@@ -372,7 +372,7 @@ export class BuddySyncService {
 		let hasMoreOverall = false;
 
 		try {
-			const libsData = await this.fetchWithBackoff<{ libraries: BuddySharedLibraryDto[] }>(buddy.advertisedEndpoint, "/api/federation/v1/libraries");
+			const libsData = await this.fetchWithBackoff<{ libraries: BuddySharedLibraryDto[] }>(buddy.advertisedEndpoint, "/api/v1/federation/libraries");
 			if (!Array.isArray(libsData.libraries)) {
 				throw new Error("Failed to fetch Buddy libraries.");
 			}
@@ -431,7 +431,7 @@ export class BuddySyncService {
 
 					const delta = await this.fetchSyncPageWithBackoff(
 						buddy.advertisedEndpoint,
-						`/api/federation/v1/libraries/${encodeURIComponent(lib.id)}/sync?${qs.toString()}`,
+						`/api/v1/federation/libraries/${encodeURIComponent(lib.id)}/sync?${qs.toString()}`,
 					);
 					pagesProcessed += 1;
 
@@ -556,7 +556,7 @@ export class BuddySyncService {
 		const connected = await this.dataSource.getRepository(BuddyServer).findBy({ status: "connected" });
 		for (const buddy of connected) {
 			void this.httpClient
-				.postJson(buddy.advertisedEndpoint, "/api/federation/v1/events/catalogue-changed", { libraryId }, { signed: true })
+				.postJson(buddy.advertisedEndpoint, "/api/v1/federation/events/catalogue-changed", { libraryId }, { signed: true })
 				.catch(() => undefined);
 		}
 	}

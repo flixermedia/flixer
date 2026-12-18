@@ -55,7 +55,7 @@ export class AdminIndexerController {
 			throw new BadRequest("trickplayOnly cannot be combined with folders.");
 		}
 		const paths = request?.folders === undefined ? undefined : await this.libraries.scanPaths(id.toLowerCase(), request.folders);
-		const result = await this.indexer.request("POST", "/internal/scan", {
+		const result = await this.indexer.request("POST", "/api/v1/library/scans", {
 			body: {
 				libraryId: id.toLowerCase(),
 				force: request?.force === true,
@@ -77,7 +77,7 @@ export class AdminIndexerController {
 		if (!AuthService.isUuid(id)) {
 			throw new NotFound("Media library not found.");
 		}
-		const result = await this.indexer.request("POST", "/internal/intro/queue", {
+		const result = await this.indexer.request("POST", "/api/v1/media/intros/queue", {
 			body: { libraryId: id.toLowerCase(), type: request.type },
 		});
 		this.live.invalidate("indexer", "overview");
@@ -90,7 +90,7 @@ export class AdminIndexerController {
 		if (!AuthService.isUuid(request.libraryId) || !(MEDIA_ITEM_TYPES as readonly string[]).includes(request.itemType)) {
 			throw new BadRequest("A library id, path and item type are required.");
 		}
-		return this.indexer.request("POST", "/internal/refresh", {
+		return this.indexer.request("POST", "/api/v1/library/refresh", {
 			body: { ...request, libraryId: request.libraryId.toLowerCase() },
 		});
 	}
@@ -102,13 +102,13 @@ export class AdminIndexerController {
 		if (state !== undefined && !INDEXER_TASK_STATES.some((taskState) => taskState === state)) {
 			throw new BadRequest(`state must be one of ${INDEXER_TASK_STATES.join(", ")}.`);
 		}
-		return this.indexer.request<IndexerTaskPage>("GET", "/internal/tasks", { query: { queue, state, page, size } });
+		return this.indexer.request<IndexerTaskPage>("GET", "/api/v1/tasks", { query: { queue, state, page, size } });
 	}
 
 	@Post("/tasks/:queue/:id/cancel")
 	async cancelTask(@PathParams("queue") queue: string, @PathParams("id") id: string, @HeaderParams("authorization") authorization?: string) {
 		await this.authService.requireAdmin(authorization);
-		const result = await this.indexer.request("POST", `/internal/tasks/${this.requireTaskQueue(queue)}/${this.requireTaskId(id)}/cancel`);
+		const result = await this.indexer.request("DELETE", `/api/v1/tasks/${this.requireTaskQueue(queue)}/${this.requireTaskId(id)}`);
 		this.live.invalidate("indexer");
 		return result;
 	}
@@ -116,7 +116,7 @@ export class AdminIndexerController {
 	@Post("/tasks/:queue/:id/retry")
 	async retryTask(@PathParams("queue") queue: string, @PathParams("id") id: string, @HeaderParams("authorization") authorization?: string) {
 		await this.authService.requireAdmin(authorization);
-		const result = await this.indexer.request("POST", `/internal/tasks/${this.requireTaskQueue(queue)}/${this.requireTaskId(id)}/retry`);
+		const result = await this.indexer.request("POST", `/api/v1/tasks/${this.requireTaskQueue(queue)}/${this.requireTaskId(id)}/retry`);
 		this.live.invalidate("indexer");
 		return result;
 	}
@@ -129,7 +129,7 @@ export class AdminIndexerController {
 			cancelled: number;
 			pending: number;
 			running: number;
-		}>("POST", `/internal/queues/${this.requireTaskQueue(queue)}/cancel-active`);
+		}>("DELETE", `/api/v1/queues/${this.requireTaskQueue(queue)}/active`);
 		this.live.invalidate("indexer");
 		return result;
 	}
@@ -137,7 +137,7 @@ export class AdminIndexerController {
 	@Post("/queues/:queue/clear-failed")
 	async clearFailed(@PathParams("queue") queue: string, @HeaderParams("authorization") authorization?: string): Promise<{ queue: IndexerTaskQueueName; cleared: number }> {
 		await this.authService.requireAdmin(authorization);
-		const result = await this.indexer.request<{ queue: IndexerTaskQueueName; cleared: number }>("POST", `/internal/queues/${this.requireTaskQueue(queue)}/clear-failed`);
+		const result = await this.indexer.request<{ queue: IndexerTaskQueueName; cleared: number }>("DELETE", `/api/v1/queues/${this.requireTaskQueue(queue)}/failed`);
 		this.live.invalidate("indexer");
 		return result;
 	}
@@ -145,7 +145,7 @@ export class AdminIndexerController {
 	@Post("/queues/:queue/pause")
 	async pause(@PathParams("queue") queue: string, @HeaderParams("authorization") authorization?: string) {
 		await this.authService.requireAdmin(authorization);
-		const result = await this.indexer.request("POST", `/internal/queues/${this.requireTaskQueue(queue)}/pause`);
+		const result = await this.indexer.request("POST", `/api/v1/queues/${this.requireTaskQueue(queue)}/pause`);
 		this.live.invalidate("indexer");
 		return result;
 	}
@@ -153,7 +153,7 @@ export class AdminIndexerController {
 	@Post("/queues/:queue/resume")
 	async resume(@PathParams("queue") queue: string, @HeaderParams("authorization") authorization?: string) {
 		await this.authService.requireAdmin(authorization);
-		const result = await this.indexer.request("POST", `/internal/queues/${this.requireTaskQueue(queue)}/resume`);
+		const result = await this.indexer.request("POST", `/api/v1/queues/${this.requireTaskQueue(queue)}/resume`);
 		this.live.invalidate("indexer");
 		return result;
 	}

@@ -6,6 +6,7 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { AuthService } from "../auth/authService.js";
 import { CLOSE_UNAUTHORIZED, closeCodeFor } from "../../utils/socketCloseCodes.js";
 import { PrioritySupportService, type SupportChatAttachment, type SupportChatMessage, type SupportChatState, type SupportRealtimeConfig } from "./prioritySupportService.js";
+import { WsTunnelServer } from "../../ws/wsTunnelServer.js";
 
 export const PRIORITY_SUPPORT_WS_PATH = "/api/cloud/support/live";
 
@@ -34,25 +35,32 @@ export class PrioritySupportGateway {
 	private upstreamWs?: WebSocket;
 	private upstreamConfig?: SupportRealtimeConfig;
 	private upstreamReconnectTimer?: NodeJS.Timeout;
+	private tunnelSubscribers = 0;
 	private readonly onUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer) => this.handleUpgrade(request, socket, head);
 
 	constructor(
 		private readonly authService: AuthService,
 		private readonly prioritySupport: PrioritySupportService,
 		@Inject(PlatformApplication) private readonly platformApp: PlatformApplication<{ server?: Server }>,
+		@Inject(WsTunnelServer) private readonly wsTunnel?: WsTunnelServer,
 	) {}
 
 	$onReady(): void {
-		const server = this.platformApp.getApp().server;
-		if (!server) {
-			logger().warn("Priority Support WebSocket is unavailable: HTTP server not found.");
-			return;
-		}
-		server.on("upgrade", this.onUpgrade);
-		this.heartbeatTimer = setInterval(() => this.pingClients(), HEARTBEAT_INTERVAL_MS);
-		this.heartbeatTimer.unref();
-		this.server = server;
-		logger().info(`Priority Support WebSocket is available on ${PRIORITY_SUPPORT_WS_PATH}.`);
+		this.wsTunnel?.registerChannel("support", (_channel, identity, send) => {
+			if (!identity.isAdmin) throw new Error("Admin access required");
+			this.tunnelSubscribers++;
+			this.startSyncLoop();
+			void this.prioritySupport.getMessages().then((state) => {
+				send({ type: "state", room: state.room, messages: state.messages });
+				this.ensureUpstreamRealtime(state.room, state.realtime);
+			}).catch(() => undefined);
+			return {
+				unsubscribe: () => {
+					this.tunnelSubscribers = Math.max(0, this.tunnelSubscribers - 1);
+					if (this.authenticatedCount() === 0) this.stopSyncLoop();
+				},
+			};
+		});
 	}
 
 	$onDestroy(): void {
@@ -142,6 +150,7 @@ export class PrioritySupportGateway {
 				this.sendJson(clientWs, { type: "message", room, message });
 			}
 		}
+		this.wsTunnel?.publish("support", { type: "message", room, message });
 	}
 
 	private normalizeUpstreamAttachmentUrl(rawUrl: string): string {
@@ -316,6 +325,7 @@ export class PrioritySupportGateway {
 				this.sendJson(ws, { type: "state", room: state.room, messages: state.messages });
 			}
 		}
+		this.wsTunnel?.publish("support", { type: "state", room: state.room, messages: state.messages });
 	}
 
 	private startSyncLoop(): void {

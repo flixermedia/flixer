@@ -360,7 +360,7 @@ describe("logger control plane", () => {
 		await expect(service.listCredentials("admin")).rejects.toThrow("invalid credentials");
 		await expect(service.revokeCredential("../other", "admin")).rejects.toThrow("Invalid");
 		expect(await service.revokeCredential(id, "admin")).toEqual({ revoked: true });
-		expect(fetcher.mock.calls[3][0]).toBe(`https://logger.example/api/logger/credentials/${id}`);
+		expect(fetcher.mock.calls[3][0]).toBe(`https://logger.example/api/v1/admin/credentials/${id}`);
 		fetcher.mockResolvedValueOnce(new Response(JSON.stringify({ credentials: [{ id: "invalid" }] })));
 		await expect(service.listCredentials("admin")).rejects.toThrow("invalid credentials");
 	});

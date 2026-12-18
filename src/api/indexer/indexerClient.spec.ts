@@ -34,7 +34,7 @@ describe("IndexerClient artwork requests", () => {
 			contentType: "image/jpeg",
 		});
 		expect(fetch).toHaveBeenCalledOnce();
-		expect(mocks.sign).toHaveBeenCalledWith("POST", "/internal/image", expect.any(Buffer));
+		expect(mocks.sign).toHaveBeenCalledWith("POST", "/api/v1/media/images", expect.any(Buffer));
 	});
 
 	it("logs a safe connection error code without exposing the image path or error text", async () => {

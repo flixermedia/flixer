@@ -41,6 +41,7 @@ import { PartyGateway } from "./party/partyGateway.js";
 import { ChatGateway } from "./chat/chatGateway.js";
 import { NotificationGateway } from "./api/notifications/notificationGateway.js";
 import { PlaybackRemoteService } from "./playbackRemote/playbackRemoteService.js";
+import { WsTunnelServer } from "./ws/wsTunnelServer.js";
 import "./sentry/sentryErrorFilter.js";
 import "./api/auth/login/loginExceptionFilter.js";
 import { SentryService } from "./sentry/sentryService.js";
@@ -76,7 +77,7 @@ const fastifyPlugins = [
 
 @Configuration({
 	...config,
-	imports: [DefaultDataSource, RlsDataSource, JobScheduler, SentryService, LiveLogService, LoggerExportService, LoggerControlSocket, LoggerLocalBootstrapService, LiveService, KaraokeSocketServer, AiGpuSocketServer, AiStatusSocketServer, LyricsSyncSocketServer, PrioritySupportGateway, MailDeliveryService, MailInboundService, PartyGateway, ChatGateway, NotificationGateway, PlaybackRemoteService],
+	imports: [DefaultDataSource, RlsDataSource, JobScheduler, SentryService, LiveLogService, LoggerExportService, LoggerControlSocket, LoggerLocalBootstrapService, LiveService, KaraokeSocketServer, AiGpuSocketServer, AiStatusSocketServer, LyricsSyncSocketServer, PrioritySupportGateway, MailDeliveryService, MailInboundService, PartyGateway, ChatGateway, NotificationGateway, PlaybackRemoteService, WsTunnelServer],
 	acceptMimes: ["application/json"],
 	httpPort: process.env.PORT || 8083,
 	httpsPort: false, // CHANGE
@@ -85,7 +86,7 @@ const fastifyPlugins = [
 		trustProxy: isTrustedProxy,
 	},
 	mount: {
-		"/api": Object.values(api),
+		"/api/v1": Object.values(api),
 	},
 	views: {
 		root: join(process.cwd(), "../views"),
@@ -95,7 +96,7 @@ const fastifyPlugins = [
 	},
 	scalar: [
 		{
-			path: "/api/scalar/doc",
+			path: "/api/v1/scalar/doc",
 			specVersion: "3.1.0",
 			spec: {
 				components: {
@@ -162,7 +163,7 @@ export class Server {
 
 		fastify.addHook("onRequest", async (request, reply) => {
 			const path = request.url.split("?")[0] || "";
-			if (!path.startsWith("/api/")) return;
+			if (!path.startsWith("/api/v1/")) return;
 			const token = /^Bearer\s+(\S+)$/i.exec(request.headers.authorization ?? "")?.[1];
 			if (!token || !this.apiKeys.isApiKey(token)) return;
 			try {
@@ -216,13 +217,17 @@ export class Server {
 			const path = request.url.split("?")[0] || "";
 			const authorization = request.headers.authorization;
 			const isUpgrade = request.headers.upgrade?.toLowerCase() === "websocket";
-			if (!this.rlsDataSource?.isInitialized || isUpgrade || !authorization || !path.startsWith("/api/") || path.startsWith("/api/auth/") || path.startsWith("/api/setup/") || path.startsWith("/api/oidc/")) {
+			const isIndexerCallback = path.startsWith("/api/v1/indexer/") && !authorization;
+			const isLoggerCallback = path.startsWith("/api/v1/logger/") && !authorization;
+			if (!this.rlsDataSource?.isInitialized || isUpgrade || !path.startsWith("/api/v1/") || path.startsWith("/api/v1/setup/") || path.startsWith("/api/v1/oidc/") || isIndexerCallback || isLoggerCallback || (path.startsWith("/api/v1/auth/") && !authorization)) {
 				done();
 				return;
 			}
-			void this.authService
-				.getUserFromKeyOrSession(authorization)
-				.then(async (user) => {
+			const resolveIdentity = authorization
+				? this.authService.getUserFromKeyOrSession(authorization).then((user) => ({ userId: user.id, role: user.role })).catch(() => ({ userId: "", role: "anonymous" }))
+				: Promise.resolve({ userId: "", role: "anonymous" });
+			void resolveIdentity
+				.then(async (identity) => {
 					if (request.raw.aborted || request.raw.destroyed) {
 						done();
 						return;
@@ -236,7 +241,7 @@ export class Server {
 							return;
 						}
 						await qr.startTransaction();
-						await applyRlsSession(qr, { userId: user.id, role: user.role });
+						await applyRlsSession(qr, identity);
 					} catch (error) {
 						if (qr.isTransactionActive) await qr.rollbackTransaction().catch(() => {});
 						await qr.release().catch(() => {});
@@ -261,7 +266,7 @@ export class Server {
 		fastify.addHook("onRequestAbort", async (request: FastifyRequest) => {
 			await finishRls(request, false);
 		});
-		fastify.use("/.well-known/oauth-authorization-server/api/oidc", (request: IncomingMessage, response: ServerResponse, next: (error?: Error) => void) => {
+		fastify.use("/.well-known/oauth-authorization-server/api/v1/oidc", (request: IncomingMessage, response: ServerResponse, next: (error?: Error) => void) => {
 			if (request.url !== "/" && !request.url?.startsWith("/?")) return next();
 			request.url = `/.well-known/oauth-authorization-server${request.url.slice(1)}`;
 			void this.oidc
@@ -271,7 +276,7 @@ export class Server {
 					next(error instanceof Error ? error : new Error(String(error)));
 				});
 		});
-		fastify.use("/api/oidc", (request: IncomingMessage, response: ServerResponse, next: (error?: Error) => void) => {
+		fastify.use("/api/v1/oidc", (request: IncomingMessage, response: ServerResponse, next: (error?: Error) => void) => {
 			if (/^\/interaction(?:\/|$)/.test(request.url || "")) {
 				next();
 				return;

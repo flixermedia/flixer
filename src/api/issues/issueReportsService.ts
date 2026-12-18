@@ -3,6 +3,7 @@ import { BadRequest, NotFound, TooManyRequests } from "@tsed/exceptions";
 import { randomUUID } from "node:crypto";
 import { DataSource, In, IsNull } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { runWithoutRls } from "../../datasources/rlsContext.js";
 import { ChatConversation } from "../../entities/chatConversation.entity.js";
 import { IssueReport as IssueReportEntity, IssueReportUpdate as IssueReportUpdateEntity, type IssueReportAttachment } from "../../entities/issueReport.entity.js";
 import { MediaItem } from "../../entities/mediaItem.entity.js";
@@ -109,7 +110,7 @@ export class IssueReportsService {
 	) {}
 
 	async configuration(): Promise<{ enabled: boolean; categories: string[]; chatEnabled: boolean }> {
-		const rows = await this.dataSource.getRepository(Setting).find({ select: { key: true, value: true }, where: { key: In([ISSUE_REPORT_SETTINGS.enabled, ISSUE_REPORT_SETTINGS.categories, ISSUE_REPORT_SETTINGS.chatEnabled]) } });
+		const rows = await runWithoutRls(() => this.dataSource.getRepository(Setting).find({ select: { key: true, value: true }, where: { key: In([ISSUE_REPORT_SETTINGS.enabled, ISSUE_REPORT_SETTINGS.categories, ISSUE_REPORT_SETTINGS.chatEnabled]) } }));
 		const values = new Map(rows.map(({ key, value }) => [key, value]));
 		const categories = values.get(ISSUE_REPORT_SETTINGS.categories);
 		const enabled = values.get(ISSUE_REPORT_SETTINGS.enabled);

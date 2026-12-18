@@ -139,7 +139,7 @@ export class BuddyManagementService {
 		}
 
 		try {
-			const res = await this.httpClient.postJson<BuddyPingResponse>(buddy.advertisedEndpoint, "/api/federation/v1/ping", {}, { signed: true });
+			const res = await this.httpClient.postJson<BuddyPingResponse>(buddy.advertisedEndpoint, "/api/v1/federation/ping", {}, { signed: true });
 			if (res.status < 200 || res.status >= 300 || !res.data?.ok) {
 				throw new Error(`Unexpected ping response status ${res.status}`);
 			}
@@ -170,7 +170,7 @@ export class BuddyManagementService {
 			throw new NotFound("Buddy server not found.");
 		}
 
-		const res = await this.httpClient.getJson<SignedIdentityDocument>(buddy.advertisedEndpoint, "/api/federation/v1/identity", { signed: false });
+		const res = await this.httpClient.getJson<SignedIdentityDocument>(buddy.advertisedEndpoint, "/api/v1/federation/identity", { signed: false });
 		if (res.status < 200 || res.status >= 300 || !res.data) {
 			throw new BadRequest(`Failed to refresh Buddy identity (status ${res.status}).`);
 		}
@@ -288,7 +288,7 @@ export class BuddyManagementService {
 		await repo.save(buddy);
 
 		// Best-effort notification to remote Buddy.
-		await this.httpClient.postJson(buddy.advertisedEndpoint, "/api/federation/v1/disconnect", { reason: "disconnected" }, { signed: true }).catch(() => undefined);
+		await this.httpClient.postJson(buddy.advertisedEndpoint, "/api/v1/federation/disconnect", { reason: "disconnected" }, { signed: true }).catch(() => undefined);
 
 		await this.auditService.record({
 			buddyServerId: buddy.id,
@@ -309,7 +309,7 @@ export class BuddyManagementService {
 		}
 
 		// Best-effort notify before marking revoked locally, or notify signed.
-		await this.httpClient.postJson(buddy.advertisedEndpoint, "/api/federation/v1/disconnect", { reason: "revoked" }, { signed: true }).catch(() => undefined);
+		await this.httpClient.postJson(buddy.advertisedEndpoint, "/api/v1/federation/disconnect", { reason: "revoked" }, { signed: true }).catch(() => undefined);
 
 		buddy.status = "revoked";
 		await repo.save(buddy);

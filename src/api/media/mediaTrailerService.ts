@@ -2,6 +2,7 @@ import { Inject, Injectable } from "@tsed/di";
 import { BadRequest, NotFound } from "@tsed/exceptions";
 import { DataSource } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { runWithoutRls } from "../../datasources/rlsContext.js";
 import { MediaItem } from "../../entities/mediaItem.entity.js";
 import { RemoteMediaItem } from "../../entities/remoteMediaItem.entity.js";
 import { Setting } from "../../entities/setting.entity.js";
@@ -32,7 +33,7 @@ export class MediaTrailerService {
 			if ((item.type !== "movie" && item.type !== "series") || !tmdbId || !/^[1-9]\d*$/.test(tmdbId)) {
 				return null;
 			}
-			const enabled = (await this.dataSource.getRepository(Setting).findOneBy({ key: "trailers_cache_enabled" }))?.value === true;
+			const enabled = (await runWithoutRls(() => this.dataSource.getRepository(Setting).findOneBy({ key: "trailers_cache_enabled" })))?.value === true;
 			const cached = enabled ? await this.cache.find(id, tmdbId, item.rootId, item.relativePath) : null;
 			if (cached) {
 				const playback = await this.playback.issueTrailer(policy.userId, item, cached);
@@ -103,7 +104,7 @@ export class MediaTrailerService {
 		}>;
 	}> {
 		await this.auth.requireAdmin(authorization);
-		const enabled = (await this.dataSource.getRepository(Setting).findOneBy({ key: "trailers_cache_enabled" }))?.value === true;
+		const enabled = (await runWithoutRls(() => this.dataSource.getRepository(Setting).findOneBy({ key: "trailers_cache_enabled" })))?.value === true;
 		const rows = await this.dataSource
 			.getRepository(MediaItem)
 			.createQueryBuilder("item")

@@ -38,7 +38,7 @@ describe("MusicKaraokeService", () => {
 		expect(result.status).toBe("processing");
 		expect(fetchMock).toHaveBeenCalledTimes(1);
 		const [url, init] = fetchMock.mock.calls[0] as unknown as [URL, RequestInit];
-		expect(url.toString()).toBe("http://ai:8094/v1/karaoke/separate");
+		expect(url.toString()).toBe("http://ai:8094/api/v1/karaoke/jobs");
 		expect((init.headers as Record<string, string>)["x-flixer-internal-token"]).toBe(process.env.APP_SECRET);
 	});
 

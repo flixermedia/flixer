@@ -38,7 +38,7 @@ describe("PlaybackService book delivery", () => {
 			const result = await service.createBookDeliveryInfo("book-1", "Bearer tok");
 			expect(result.id).toBe("book-1");
 			expect(result.format).toBe("epub");
-			expect(result.url).toMatch(/^\/streamer\/books\/[^.]+\.[^.]+\.[^.]+$/);
+			expect(result.url).toMatch(/^\/streamer\/api\/v1\/books\/[^.]+\.[^.]+\.[^.]+$/);
 		} finally {
 			secretSpy.mockRestore();
 		}

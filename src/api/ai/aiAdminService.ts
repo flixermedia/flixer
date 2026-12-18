@@ -2,6 +2,7 @@ import { BadRequest, ServiceUnavailable } from "@tsed/exceptions";
 import { Inject, Injectable } from "@tsed/di";
 import { DataSource, In } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { runWithoutRls } from "../../datasources/rlsContext.js";
 import { Setting } from "../../entities/setting.entity.js";
 import { appConfig } from "../../config/store/appConfig.js";
 import { aiSignature } from "./aiAuth.js";
@@ -87,9 +88,11 @@ export class AiAdminService {
 	constructor(@Inject(DefaultDataSource) private readonly dataSource: DataSource) {}
 
 	async configuration(): Promise<AiAdminConfiguration> {
-		const rows = await this.dataSource.getRepository(Setting).findBy({
-			key: In(Object.values(AI_SETTING_KEYS)),
-		});
+		const rows = await runWithoutRls(() =>
+			this.dataSource.getRepository(Setting).findBy({
+				key: In(Object.values(AI_SETTING_KEYS)),
+			}),
+		);
 		const values = new Map(rows.map(({ key, value }) => [key, value]));
 		const profile = values.get(AI_SETTING_KEYS.profile);
 		const enabled = values.get(AI_SETTING_KEYS.enabled);
@@ -176,9 +179,10 @@ export class AiAdminService {
 	async status(): Promise<Record<string, unknown>> {
 		const configuration = await this.configuration();
 		try {
-			const serviceStatus = await this.callAi<Record<string, unknown>>("/admin/status");
-			const events = await this.callAi<{ events: Array<Record<string, unknown>>; nextId: number }>("/admin/events");
-			return { configuration, available: true, service: serviceStatus, events: events.events, nextEventId: events.nextId };
+			const serviceStatus = await this.callAi<Record<string, unknown>>("/api/v1/admin/status");
+			const eventsRes = await this.callAi<{ items?: Array<Record<string, unknown>>; events?: Array<Record<string, unknown>>; nextId?: number }>("/api/v1/admin/events");
+			const eventList = Array.isArray(eventsRes?.items) ? eventsRes.items : (eventsRes?.events ?? []);
+			return { configuration, available: true, service: serviceStatus, events: eventList, nextEventId: eventsRes?.nextId ?? 0 };
 		} catch (error) {
 			if (!(error instanceof ServiceUnavailable)) throw error;
 			return { configuration, available: false, error: error.message, service: null, events: [], nextEventId: 0 };
@@ -188,7 +192,7 @@ export class AiAdminService {
 	async applyConfiguration(request: UpdateAiConfigurationRequest): Promise<{ applied: boolean; configuration: AiAdminConfiguration }> {
 		const configuration = await this.saveConfiguration(request);
 		try {
-			await this.callAi("/admin/config", {
+			await this.callAi("/api/v1/admin/config", {
 				enabled: configuration.enabled,
 				profile: configuration.profile,
 				allow_downloads: configuration.allowDownloads,
@@ -219,18 +223,18 @@ export class AiAdminService {
 		if (!(await this.configuration()).enabled) {
 			throw new BadRequest("Enable AI recommendations before retrying the model.");
 		}
-		await this.callAi("/admin/retry", {});
+		await this.callAi("/api/v1/admin/jobs/retry", {});
 	}
 
 	async downloadModel(target: "radio_dj" | "karaoke" | "lyrics_sync" | "recommender"): Promise<{ accepted: boolean; target: string }> {
-		return this.callAi<{ accepted: boolean; target: string }>("/admin/models/download", { target }, 180_000);
+		return this.callAi<{ accepted: boolean; target: string }>("/api/v1/admin/models/download", { target }, 180_000);
 	}
 
 	async forceRefreshRecommendations(userId: string): Promise<{ items: Array<{ id: string; score: number; reason?: string | null }> }> {
 		if (!(await this.configuration()).enabled) {
 			throw new BadRequest("Enable AI recommendations before refreshing a user's recommendations.");
 		}
-		return this.callAi(`/admin/users/${encodeURIComponent(userId)}/recommendations/refresh`, {}, 120_000);
+		return this.callAi(`/api/v1/admin/users/${encodeURIComponent(userId)}/recommendations/refresh`, {}, 120_000);
 	}
 
 	async runtimeConfiguration(): Promise<AiAdminConfiguration> {
@@ -238,15 +242,15 @@ export class AiAdminService {
 	}
 
 	async gpuStatus(): Promise<AiGpuStatus> {
-		return this.callAi<AiGpuStatus>("/admin/gpu/status");
+		return this.callAi<AiGpuStatus>("/api/v1/admin/gpu/status");
 	}
 
 	async installGpuLibs(): Promise<AiGpuStatus> {
-		return this.callAi<AiGpuStatus>("/admin/gpu/install", {}, 30_000);
+		return this.callAi<AiGpuStatus>("/api/v1/admin/gpu/install", {}, 30_000);
 	}
 
 	async clearRecommendationsCache(): Promise<{ cleared: boolean }> {
-		return this.callAi<{ cleared: boolean }>("/admin/recommendations/clear", {}, 30_000);
+		return this.callAi<{ cleared: boolean }>("/api/v1/admin/recommendations/cache", {}, 30_000, "DELETE");
 	}
 
 	async clearKaraokeCache(): Promise<{ cleared: boolean; removedTracks: number }> {
@@ -255,7 +259,7 @@ export class AiAdminService {
 		if (!secret || Buffer.byteLength(secret) < 32) {
 			throw new ServiceUnavailable("AI service authentication is not configured.");
 		}
-		const url = new URL("/v1/karaoke/cache", `${baseUrl.replace(/\/+$/, "")}/`);
+		const url = new URL("/api/v1/karaoke/cache", `${baseUrl.replace(/\/+$/, "")}/`);
 		const response = await fetch(url, {
 			method: "DELETE",
 			headers: { "x-flixer-internal-token": secret },
@@ -264,22 +268,24 @@ export class AiAdminService {
 			throw new ServiceUnavailable("The AI service could not be reached.");
 		});
 		if (!response.ok) {
-			const payload = (await response.json().catch(() => null)) as { detail?: unknown } | null;
-			const detail = typeof payload?.detail === "string" && payload.detail.trim() ? ` ${payload.detail.trim()}` : "";
+			const payload = (await response.json().catch(() => null)) as { error?: { message?: string }; detail?: unknown } | null;
+			const msg = payload?.error?.message ?? (typeof payload?.detail === "string" ? payload.detail : "");
+			const detail = msg.trim() ? ` ${msg.trim()}` : "";
 			throw new ServiceUnavailable(`The AI service returned HTTP ${response.status}.${detail}`);
 		}
-		return (await response.json()) as { cleared: boolean; removedTracks: number };
+		const parsed = (await response.json()) as { data?: { cleared: boolean; removedTracks: number } };
+		return parsed.data ?? (parsed as unknown as { cleared: boolean; removedTracks: number });
 	}
 
-	private async callAi<T = void>(path: string, body?: Record<string, unknown>, timeoutMs = 8_000): Promise<T> {
+	private async callAi<T = void>(path: string, body?: Record<string, unknown>, timeoutMs = 8_000, methodOverride?: "GET" | "POST" | "PUT" | "DELETE"): Promise<T> {
 		const baseUrl = appConfig().get("aiUrl") || "http://ai:8094";
 		const secret = appConfig().get("appSecret");
 		if (!secret || Buffer.byteLength(secret) < 32) {
 			throw new ServiceUnavailable("AI service authentication is not configured.");
 		}
-		const method = body === undefined ? "GET" : "POST";
-		const serializedBody = body === undefined ? "" : JSON.stringify(body);
-		const normalizedPath = path.startsWith("/admin/") ? path : `/admin${path}`;
+		const normalizedPath = path.startsWith("/api/v1/") ? path : (path.startsWith("/admin/") ? `/api/v1${path}` : `/api/v1/admin${path}`);
+		const method = methodOverride ?? (normalizedPath === "/api/v1/admin/config" ? "PUT" : body === undefined ? "GET" : "POST");
+		const serializedBody = body === undefined || method === "DELETE" ? "" : JSON.stringify(body);
 		const timestamp = Math.floor(Date.now() / 1000).toString();
 		const signature = aiSignature(secret, timestamp, method, normalizedPath, Buffer.from(serializedBody));
 
@@ -296,20 +302,22 @@ export class AiAdminService {
 					"x-flixer-ai-signature": signature,
 					...(body === undefined ? {} : { "content-type": "application/json" }),
 				},
-				...(body === undefined ? {} : { body: serializedBody }),
+				...(serializedBody === "" ? {} : { body: serializedBody }),
 				signal: AbortSignal.timeout(timeoutMs),
 			});
 		} catch {
 			throw new ServiceUnavailable("The AI service could not be reached.");
 		}
 		if (!response.ok) {
-			const payload = (await response.json().catch(() => null)) as { detail?: unknown } | null;
-			const detail = typeof payload?.detail === "string" && payload.detail.trim() ? ` ${payload.detail.trim()}` : "";
+			const payload = (await response.json().catch(() => null)) as { error?: { message?: string }; detail?: unknown } | null;
+			const msg = payload?.error?.message ?? (typeof payload?.detail === "string" ? payload.detail : "");
+			const detail = msg.trim() ? ` ${msg.trim()}` : "";
 			throw new ServiceUnavailable(`The AI service returned HTTP ${response.status}.${detail}`);
 		}
 		if (response.status === 204) return undefined as T;
 		try {
-			return (await response.json()) as T;
+			const parsed = (await response.json()) as { data?: T };
+			return (parsed && typeof parsed === "object" && "data" in parsed ? parsed.data : parsed) as T;
 		} catch {
 			throw new ServiceUnavailable("The AI service returned an invalid response.");
 		}

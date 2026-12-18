@@ -123,7 +123,7 @@ export class PluginWasiRuntime {
 		if (Buffer.byteLength(JSON.stringify(input)) > MAX_REQUEST_BYTES) {
 			throw new Error("Plugin request exceeds the size limit.");
 		}
-		return this.indexer.request("POST", "/internal/plugins/invoke", {
+		return this.indexer.request("POST", "/api/v1/plugins/invoke", {
 			body: { pluginId, input, ...(target === "flixer-streamer" ? { target } : {}) },
 			timeoutMs: 8_000,
 		});

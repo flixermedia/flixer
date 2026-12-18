@@ -84,7 +84,7 @@ describe("request webhook delivery", () => {
 				movieFile: { path: "/media/movies/Movie/Movie.mkv" },
 			}),
 		).resolves.toEqual({ ok: true, ignored: false, queued: 1, alreadyQueued: 0 });
-		expect(indexer.request).toHaveBeenCalledWith("POST", "/internal/refresh", {
+		expect(indexer.request).toHaveBeenCalledWith("POST", "/api/v1/library/refresh", {
 			body: {
 				libraryId: LIBRARY_ID,
 				path: "/media/movies/Movie/Movie.mkv",

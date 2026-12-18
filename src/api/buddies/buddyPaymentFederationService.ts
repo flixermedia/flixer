@@ -322,7 +322,7 @@ export class BuddyPaymentFederationService {
 		const unlocked = buyerEnts.some((e) => !e.expiresAt || e.expiresAt > now);
 		const res = await this.httpClient.getJson<{ locked: boolean; offers: unknown[] }>(
 			buddy.advertisedEndpoint,
-			`/api/federation/v1/payments/offers/${encodeURIComponent(remote.remoteItemId)}`,
+			`/api/v1/federation/payments/offers/${encodeURIComponent(remote.remoteItemId)}`,
 			{ signed: true },
 		);
 		if (res.status < 200 || res.status >= 300) {
@@ -343,7 +343,7 @@ export class BuddyPaymentFederationService {
 
 		const res = await this.httpClient.postJson<{ sessionId: string; checkoutUrl: string; expiresAt: string; message?: string }>(
 			buddy.advertisedEndpoint,
-			"/api/federation/v1/payments/checkout-sessions",
+			"/api/v1/federation/payments/checkout-sessions",
 			{ itemId: remote.remoteItemId, productId, returnUrl },
 			{ signed: true, actor: { userId: localUser.id, username: localUser.username, displayName: localUser.displayName } },
 		);
@@ -363,7 +363,7 @@ export class BuddyPaymentFederationService {
 			kind: "buy" | "rent";
 			entitlement: { id: string; expiresAt: string | null; revokedAt: string | null } | null;
 			message?: string;
-		}>(buddy.advertisedEndpoint, `/api/federation/v1/payments/checkout-sessions/${encodeURIComponent(sessionId)}`, { signed: true });
+		}>(buddy.advertisedEndpoint, `/api/v1/federation/payments/checkout-sessions/${encodeURIComponent(sessionId)}`, { signed: true });
 
 		if (res.status < 200 || res.status >= 300 || res.data?.status !== "paid" || !res.data.entitlement) {
 			throw new BadRequest(res.data?.message || "Payment is not confirmed by the hosting server.");

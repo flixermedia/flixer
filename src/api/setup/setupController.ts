@@ -86,7 +86,7 @@ export class SetupController {
 	}
 
 	private async run(ctx: PlatformContext, method: string, route: string, body: unknown, authorization?: string) {
-		const result = await handleSetupRequest(method, `/api/setup${route}`, body, {
+		const result = await handleSetupRequest(method, `/api/v1/setup${route}`, body, {
 			isAdmin: async () => {
 				try {
 					await this.authService.requireAdminSession(authorization);

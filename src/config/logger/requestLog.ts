@@ -31,7 +31,7 @@ export function logRequestResponse(ctx: DIContext): void {
 export function isLoggerManagementPath(url: string): boolean {
 
 	const path = url.split("?")[0];
-	return path === "/api/admin/logger" || path.startsWith("/api/admin/logger/") || path === "/api/logs/web" || path === "/api/logs/web/" || path === "/api/internal/ai/logger-configuration" || path === "/api/internal/logger" || path.startsWith("/api/internal/logger/");
+	return path === "/api/v1/admin/logger" || path.startsWith("/api/v1/admin/logger/") || path === "/api/v1/logs/web" || path.startsWith("/api/v1/logs/web/") || path === "/api/v1/internal/ai/logger-configuration" || path === "/api/v1/internal/logger" || path.startsWith("/api/v1/internal/logger/");
 
 }
 

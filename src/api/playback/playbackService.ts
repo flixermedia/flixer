@@ -8,6 +8,7 @@ import { extname, join, relative, sep } from "node:path";
 import { DataSource, In } from "typeorm";
 import { aesGcmDecrypt, aesGcmEncrypt, deriveAesKey } from "../../utils/aesGcm.js";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { runWithoutRls } from "../../datasources/rlsContext.js";
 import { Setting } from "../../entities/setting.entity.js";
 import { User } from "../../entities/user.entity.js";
 import { BuddyServer } from "../../entities/buddyServer.entity.js";
@@ -151,7 +152,7 @@ export class PlaybackService {
 		const signingInput = `${base64Url(JSON.stringify({ alg: "HS256", typ: "JWT" }))}.${base64Url(JSON.stringify(claims))}`;
 		const signature = createHmac("sha256", secret).update(signingInput).digest("base64url");
 		const streamerUrl = (appConfig().get("streamerPublicUrl") || "").replace(/\/+$/, "");
-		return `${streamerUrl}/streamer/trailer/${signingInput}.${signature}`;
+		return `${streamerUrl}/streamer/api/v1/trailers/${signingInput}.${signature}`;
 	}
 
 	async createPlaybackInfo(sampleId: string, authorization?: string): Promise<PlaybackInfo> {
@@ -271,7 +272,7 @@ export class PlaybackService {
 			id: item.id,
 			title: item.title,
 			format: extension.slice(1),
-			url: `${streamerUrl}/streamer/books/${signingInput}.${signature}`,
+			url: `${streamerUrl}/streamer/api/v1/books/${signingInput}.${signature}`,
 			expiresAt: new Date(claims.exp * 1000).toISOString(),
 		};
 	}
@@ -348,7 +349,7 @@ export class PlaybackService {
 		const user = await this.dataSource.getRepository(User).findOneBy({ id: userId });
 		if (user?.downloadAccess === "allow") return true;
 		if (user?.downloadAccess === "deny") return false;
-		const policy = (await this.dataSource.getRepository(Setting).findOneBy({ key: "downloads_access" }))?.value;
+		const policy = (await runWithoutRls(() => this.dataSource.getRepository(Setting).findOneBy({ key: "downloads_access" })))?.value;
 		if (policy === "nobody") return false;
 		if (policy === "admins") return user?.role === "admin";
 		return true;
@@ -359,7 +360,7 @@ export class PlaybackService {
 		const user = await this.dataSource.getRepository(User).findOneBy({ id: userId });
 		if (user?.originalAccess === "allow") return true;
 		if (user?.originalAccess === "deny") return false;
-		const policy = (await this.dataSource.getRepository(Setting).findOneBy({ key: "original_quality_access" }))?.value;
+		const policy = (await runWithoutRls(() => this.dataSource.getRepository(Setting).findOneBy({ key: "original_quality_access" })))?.value;
 		if (policy === "everyone") return true;
 		if (policy === "nobody") return false;
 		return user?.role === "admin";
@@ -376,7 +377,7 @@ export class PlaybackService {
 		}
 		const res = await this.buddyHttp.postJson<{ playbackInfo?: PlaybackInfo; title?: string; itemType?: MediaItemType; message?: string }>(
 			buddy.advertisedEndpoint,
-			"/api/federation/v1/playback/sessions",
+			"/api/v1/federation/playback/sessions",
 			{ itemId: remote.remoteItemId, remoteUserRef: userId },
 			{ signed: true },
 		);
@@ -389,7 +390,7 @@ export class PlaybackService {
 			...res.data.playbackInfo,
 			mediaSource: {
 				...res.data.playbackInfo.mediaSource,
-				streamUrl: `/api/playback/remote-stream?t=${encodeURIComponent(sealed)}`,
+				streamUrl: `/api/v1/playback/remote-stream?t=${encodeURIComponent(sealed)}`,
 			},
 			title: res.data.title ?? remote.title,
 			itemType: res.data.itemType ?? remote.type,
@@ -423,9 +424,15 @@ export class PlaybackService {
 		return parsed.url;
 	}
 
-	private async fetchRemoteStreamerText(token: string, segment: "/streamer/info/" | "/streamer/lyrics/", queryString = ""): Promise<{ statusCode: number; text: string }> {
+	private async fetchRemoteStreamerText(token: string, suffix: "info" | "lyrics", queryString = ""): Promise<{ statusCode: number; text: string }> {
 		const rawUrl = this.unsealRemoteStreamTarget(token);
-		const targetUrl = new URL(rawUrl.replace("/streamer/stream/", segment));
+		const parsed = new URL(rawUrl);
+		if (parsed.pathname.includes("/streamer/api/v1/streams/")) {
+			parsed.pathname = `${parsed.pathname.replace(/\/+$/, "")}/${suffix}`;
+		} else {
+			parsed.pathname = parsed.pathname.replace("/streamer/stream/", `/streamer/${suffix}/`);
+		}
+		const targetUrl = parsed;
 		if (queryString) {
 			for (const [k, v] of new URLSearchParams(queryString)) {
 				targetUrl.searchParams.set(k, v);
@@ -443,15 +450,16 @@ export class PlaybackService {
 	}
 
 	async openRemoteStreamInfo(token: string, queryString: string): Promise<unknown> {
-		const { statusCode, text } = await this.fetchRemoteStreamerText(token, "/streamer/info/", queryString);
+		const { statusCode, text } = await this.fetchRemoteStreamerText(token, "info", queryString);
 		if (statusCode < 200 || statusCode >= 300) {
 			throw new BadRequest(`Remote stream info failed (status ${statusCode}).`);
 		}
-		return JSON.parse(text);
+		const parsed = JSON.parse(text) as { data?: unknown };
+		return parsed && typeof parsed === "object" && "data" in parsed ? parsed.data : parsed;
 	}
 
 	async openRemoteStreamLyrics(token: string): Promise<string> {
-		const { statusCode, text } = await this.fetchRemoteStreamerText(token, "/streamer/lyrics/");
+		const { statusCode, text } = await this.fetchRemoteStreamerText(token, "lyrics");
 		if (statusCode === 404) {
 			throw new NotFound("Lyrics not found.");
 		}
@@ -539,7 +547,7 @@ export class PlaybackService {
 			mediaSource: {
 				...publicSample,
 				mediaSourceId: sample.id,
-				streamUrl: `${streamerUrl}/streamer/stream/${signingInput}.${signature}`,
+				streamUrl: `${streamerUrl}/streamer/api/v1/streams/${signingInput}.${signature}`,
 			},
 			expiresAt: new Date(claims.exp * 1000).toISOString(),
 		};
@@ -581,7 +589,7 @@ export class PlaybackService {
 				container: channel.container,
 				directPlay: true,
 				mediaSourceId: channel.id,
-				streamUrl: `${streamerUrl}/streamer/live/${signingInput}.${signature}`,
+				streamUrl: `${streamerUrl}/streamer/api/v1/live/${signingInput}.${signature}`,
 			},
 			expiresAt: new Date(claims.exp * 1000).toISOString(),
 		};

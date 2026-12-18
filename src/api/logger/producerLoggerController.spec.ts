@@ -31,7 +31,7 @@ describe("producer logger configuration endpoint", () => {
 		const setHeader = vi.fn();
 		const ctx = { request: { req: new IncomingMessage(socket) }, response: { setHeader } };
 		const timestamp = String(Math.floor(Date.now() / 1000));
-		const signature = indexerSignature(secret, timestamp, "GET", `/api/internal/logger/${producer}`, new Uint8Array());
+		const signature = indexerSignature(secret, timestamp, "GET", `/api/v1/internal/logger/${producer}`, new Uint8Array());
 		await expect(controller.configuration(ctx, producer, timestamp, signature)).rejects.toThrow("TLS or a loopback");
 		expect(getConfig).not.toHaveBeenCalled();
 		Object.defineProperty(socket, "remoteAddress", { value: "127.0.0.1" });

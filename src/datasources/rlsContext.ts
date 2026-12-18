@@ -6,7 +6,7 @@ export interface RlsIdentity {
 	role?: string;
 }
 
-const rlsStorage = new AsyncLocalStorage<EntityManager>();
+const rlsStorage = new AsyncLocalStorage<EntityManager | null>();
 
 /** Applies the restricted flixer_app role and user/role GUCs for the lifetime of the current transaction. */
 export async function applyRlsSession(queryRunner: QueryRunner, identity: RlsIdentity): Promise<void> {
@@ -32,6 +32,11 @@ export function runInRlsScope<T>(manager: EntityManager, fn: () => T): T {
 	return rlsStorage.run(manager, fn);
 }
 
+/** Temporarily suspends any active RLS EntityManager for trusted system-level reads (e.g. server settings). */
+export function runWithoutRls<T>(fn: () => T): T {
+	return rlsStorage.run(null, fn);
+}
+
 /** Returns the active request-scoped RLS EntityManager if present, otherwise the DataSource manager. */
 export function rlsManager(dataSource: DataSource): EntityManager {
 	return rlsStorage.getStore() ?? dataSource.manager ?? (dataSource as unknown as EntityManager);
@@ -40,4 +45,22 @@ export function rlsManager(dataSource: DataSource): EntityManager {
 /** Drop-in replacement for dataSource.getRepository(entity) that participates in the active RLS transaction. */
 export function rlsRepo<T extends ObjectLiteral>(dataSource: DataSource, entity: EntityTarget<T>): Repository<T> {
 	return rlsManager(dataSource).getRepository(entity);
+}
+
+/** Wraps DefaultDataSource so getRepository/query/transaction/createQueryBuilder/manager automatically use the active RLS EntityManager. */
+export function wrapRlsDataSource(dataSource: DataSource): DataSource {
+	return new Proxy(dataSource, {
+		get(target, prop) {
+			const active = rlsStorage.getStore();
+			if (active) {
+				if (prop === "manager") return active;
+				if (prop === "getRepository") return active.getRepository.bind(active);
+				if (prop === "createQueryBuilder") return active.createQueryBuilder.bind(active);
+				if (prop === "query") return active.query.bind(active);
+				if (prop === "transaction") return active.transaction.bind(active);
+			}
+			const value = Reflect.get(target, prop, target);
+			return typeof value === "function" ? value.bind(target) : value;
+		},
+	});
 }

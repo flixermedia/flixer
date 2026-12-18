@@ -7,6 +7,7 @@ import { appConfig } from "../../config/store/appConfig.js";
 import { CLOSE_UNAUTHORIZED, closeCodeFor } from "../../utils/socketCloseCodes.js";
 import { AuthService } from "../auth/authService.js";
 import { AiAdminService } from "./aiAdminService.js";
+import { WsTunnelServer } from "../../ws/wsTunnelServer.js";
 
 export const AI_ADMIN_WS_PATH = "/api/admin/ai/live";
 
@@ -36,19 +37,51 @@ export class AiStatusSocketServer {
 		private readonly authService: AuthService,
 		private readonly aiAdminService: AiAdminService,
 		@Inject(PlatformApplication) private readonly platformApp: PlatformApplication<{ server?: Server }>,
+		@Inject(WsTunnelServer) private readonly wsTunnel?: WsTunnelServer,
 	) {}
 
 	$onReady(): void {
-		const server = this.platformApp.getApp().server;
-		if (!server) {
-			logger().warn("AI admin live updates are unavailable: the HTTP server could not be located.");
-			return;
-		}
-		server.on("upgrade", this.onUpgrade);
-		this.heartbeat = setInterval(() => this.pingClients(), HEARTBEAT_INTERVAL_MS);
-		this.heartbeat.unref();
-		this.server = server;
-		logger().info(`AI admin live updates are available on ${AI_ADMIN_WS_PATH}.`);
+		this.wsTunnel?.registerChannel("ai:status", (_channel, identity, send) => {
+			if (!identity.isAdmin) throw new Error("Admin access required");
+			const aiUrl = appConfig().get("aiUrl") || "http://ai:8094";
+			const secret = appConfig().get("appSecret");
+			if (!secret || Buffer.byteLength(secret) < 32) {
+				void this.aiAdminService.configuration().then((configuration) => {
+					send({
+						type: "snapshot",
+						status: { available: false, configuration, service: null, events: [], error: "AI service authentication is not configured." },
+					});
+				});
+				return { unsubscribe: () => undefined };
+			}
+			const wsUrl = new URL("/api/v1/admin/ws", `${aiUrl.replace(/\/+$/, "")}/`);
+			wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
+			const upstream = new WebSocket(wsUrl.toString(), { headers: { "x-flixer-internal-token": secret } });
+			upstream.on("message", (data) => {
+				void (async () => {
+					try {
+						const payload = JSON.parse(String(data)) as { type?: string; service?: unknown; events?: unknown };
+						if (payload.type !== "snapshot") return;
+						const configuration = await this.aiAdminService.configuration();
+						send({
+							type: "snapshot",
+							status: { available: true, configuration, service: payload.service ?? null, events: Array.isArray(payload.events) ? payload.events : [] },
+						});
+					} catch {
+						// Ignore malformed upstream frames.
+					}
+				})();
+			});
+			upstream.on("error", () => {
+				void this.aiAdminService.configuration().then((configuration) => {
+					send({
+						type: "snapshot",
+						status: { available: false, configuration, service: null, events: [], error: "Lost connection to AI service." },
+					});
+				});
+			});
+			return { unsubscribe: () => upstream.close() };
+		});
 	}
 
 	$onDestroy(): void {
@@ -125,7 +158,7 @@ export class AiStatusSocketServer {
 			void this.sendUnavailable(ws, "AI service authentication is not configured.");
 			return;
 		}
-		const wsUrl = new URL("/v1/admin/ws", `${aiUrl.replace(/\/+$/, "")}/`);
+		const wsUrl = new URL("/api/v1/admin/ws", `${aiUrl.replace(/\/+$/, "")}/`);
 		wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
 		const upstream = new WebSocket(wsUrl.toString(), {
 			headers: { "x-flixer-internal-token": secret },

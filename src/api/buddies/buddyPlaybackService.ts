@@ -199,7 +199,7 @@ export class BuddyPlaybackService {
 
 		const res = await this.httpClient.postJson<BuddyRemotePlaybackResponse>(
 			buddy.advertisedEndpoint,
-			"/api/federation/v1/playback/sessions",
+			"/api/v1/federation/playback/sessions",
 			{ itemId: remoteItemId, remoteUserRef: localUserId },
 			{ signed: true },
 		);

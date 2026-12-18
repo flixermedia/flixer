@@ -4,6 +4,7 @@ import type { Server } from "node:http";
 import { AuthService } from "../auth/authService.js";
 import { NOTIFICATION_PATH, NotificationSocketServer } from "./notificationSocketServer.js";
 import { NotificationService } from "./notificationService.js";
+import { WsTunnelServer } from "../../ws/wsTunnelServer.js";
 
 @Injectable()
 export class NotificationGateway {
@@ -14,17 +15,16 @@ export class NotificationGateway {
 		private readonly authService: AuthService,
 		private readonly notifications: NotificationService,
 		@Inject(PlatformApplication) private readonly platformApp: PlatformApplication<{ server?: Server }>,
+		@Inject(WsTunnelServer) private readonly wsTunnel?: WsTunnelServer,
 	) {}
 
 	$onReady(): void {
-		const server = this.platformApp.getApp().server;
-		if (!server) {
-			logger().warn("Realtime notifications are unavailable: the HTTP server could not be located.");
-			return;
-		}
-		this.socketServer = new NotificationSocketServer(async (token) => (await this.authService.getAuthenticatedUser(`Bearer ${token}`)).id, this.notifications);
-		this.socketServer.attach(server);
-		logger().info(`Realtime notifications are available on ${NOTIFICATION_PATH}.`);
+		this.wsTunnel?.registerChannel("notifications", (_channel, identity, send) => {
+			const unsub = this.notifications.onEvent((userIds, event) => {
+				if (userIds.includes(identity.userId)) send(event);
+			});
+			return { unsubscribe: unsub };
+		});
 	}
 
 	$onDestroy(): void {

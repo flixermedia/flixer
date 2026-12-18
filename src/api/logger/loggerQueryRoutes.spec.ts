@@ -69,8 +69,8 @@ describe("logger query routes", () => {
 			payload: { query: "route test", limit: 5 },
 		});
 		expect(search.statusCode).toBe(200);
-		expect(fetcher.mock.calls[0]?.[0]).toBe("https://logger.example/api/logs?limit=5");
-		expect(fetcher.mock.calls[1]?.[0]).toBe("https://logger.example/api/logs/search");
+		expect(fetcher.mock.calls[0]?.[0]).toBe("https://logger.example/api/v1/logs?limit=5");
+		expect(fetcher.mock.calls[1]?.[0]).toBe("https://logger.example/api/v1/logs/search");
 		expect(JSON.parse(String(fetcher.mock.calls[1]?.[1].body))).toEqual({ query: "route test", limit: 5 });
 		expect(issueQueryToken).toHaveBeenCalledOnce();
 	});
@@ -87,7 +87,7 @@ describe("logger query routes", () => {
 		expect(response.headers["content-type"]).toMatch(/^text\/event-stream/);
 		expect(response.headers["x-accel-buffering"]).toBe("no");
 		expect(response.body).toContain("id: resume-next");
-		expect(fetcher.mock.calls[0]?.[0]).toBe("https://logger.example/api/logs/stream?app=flixer");
+		expect(fetcher.mock.calls[0]?.[0]).toBe("https://logger.example/api/v1/logs/stream?app=flixer");
 		expect(new Headers(fetcher.mock.calls[0]?.[1].headers).get("last-event-id")).toBe("resume-before");
 	});
 });

@@ -396,7 +396,7 @@ export class BuddyMessagingAndCallsService {
 		try {
 			const res = await this.httpClient.postJson<{ ok?: boolean; message?: string }>(
 				buddy.advertisedEndpoint,
-				"/api/federation/v1/chat/events",
+				"/api/v1/federation/chat/events",
 				{
 					type: item.payload.type,
 					conversationId: item.payload.conversationId,
@@ -477,7 +477,7 @@ export class BuddyMessagingAndCallsService {
 		const conv = await this.dataSource.getRepository(ChatConversation).findOneBy({ id: conversationId });
 		const res = await this.httpClient.postJson<{ ok?: boolean; message?: string }>(
 			buddy.advertisedEndpoint,
-			"/api/federation/v1/calls/signal",
+			"/api/v1/federation/calls/signal",
 			{
 				conversationId: conv?.federationConversationId ?? conversationId,
 				targetUserId: remoteUserId,

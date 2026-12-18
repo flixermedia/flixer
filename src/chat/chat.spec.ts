@@ -240,7 +240,7 @@ describe("chat helpers", () => {
 			{} as NotificationService,
 		);
 
-		await expect(chat.send(A, CONVERSATION, "AAAA", true, undefined, "44444444-4444-4444-8444-444444444444")).rejects.toThrow(/Welcome for every other active chat device/i);
+		await expect(chat.send(A, CONVERSATION, "AAAA", true, undefined, "44444444-4444-4444-8444-444444444444")).rejects.toThrow(/Welcome for every other member/i);
 	});
 
 	it("rejects plaintext without storing it in an encrypted conversation", async () => {
@@ -352,7 +352,7 @@ describe("chat helpers", () => {
 
 		await chat.send(A, CONVERSATION, "hello");
 
-		expect(listener).toHaveBeenCalledWith([B], { type: "changed", conversationId: CONVERSATION });
+		expect(listener).toHaveBeenCalledWith([B], expect.objectContaining({ type: "message", conversationId: CONVERSATION }));
 	});
 
 	it("pages chat history by the stable MLS message sequence", async () => {
@@ -491,7 +491,9 @@ describe("ChatService", () => {
 		const { chat, send } = service();
 		const message = await chat.send(A, CONVERSATION, "hi");
 		expect(message.body).toBe("hi");
-		expect(send).toHaveBeenCalledWith(expect.objectContaining({ kind: "message", url: `/chat/${CONVERSATION}`, body: "You have a new chat message." }), [B]);
+		await vi.waitFor(() => {
+			expect(send).toHaveBeenCalledWith(expect.objectContaining({ kind: "message", url: `/chat/${CONVERSATION}`, body: "You have a new chat message." }), [B]);
+		});
 	});
 
 	it("limits how fast someone can send", async () => {
@@ -599,7 +601,9 @@ describe("ChatService", () => {
 		const messageIndex = dataSource.em.insert.mock.calls.findIndex(([entity, values]) => entity === ChatMessageEntity && (values as { kind: string }).kind === "text");
 		expect(messageIndex).toBeGreaterThanOrEqual(0);
 		expect(dataSource.em.insert.mock.invocationCallOrder[messageIndex]).toBeGreaterThan(query.mock.invocationCallOrder[rejoinIndex]);
-		expect(send).toHaveBeenCalledWith(expect.objectContaining({ url: `/chat/${CONVERSATION}` }), [B]);
+		await vi.waitFor(() => {
+			expect(send).toHaveBeenCalledWith(expect.objectContaining({ url: `/chat/${CONVERSATION}` }), [B]);
+		});
 		expect(query).not.toHaveBeenCalledWith(expect.stringContaining("DELETE FROM chat_messages"), expect.anything());
 		expect(dataSource.em.delete).not.toHaveBeenCalledWith(ChatMessageEntity, expect.anything());
 		expect(dataSource.em.delete).toHaveBeenCalledWith(Notification, expect.objectContaining({ kind: "message", url: `/chat/${CONVERSATION}` }));

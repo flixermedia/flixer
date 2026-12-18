@@ -3,6 +3,7 @@ import { BadRequest, Conflict, Forbidden, NotFound } from "@tsed/exceptions";
 import { randomUUID } from "node:crypto";
 import { DataSource, In, MoreThan, Not } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { runWithoutRls } from "../../datasources/rlsContext.js";
 import { MediaItem } from "../../entities/mediaItem.entity.js";
 import { MediaRequest, type RequestMediaType, type RequestStatus } from "../../entities/mediaRequest.entity.js";
 import type { RequestServiceKind } from "../../entities/requestService.entity.js";
@@ -96,7 +97,7 @@ export class MediaRequestsService {
 
 	/** The settings, with each media type switched off when no Sonarr, Radarr or Lidarr server is set up to fulfil it. */
 	async settings(): Promise<RequestSettings> {
-		const rows = await this.dataSource.getRepository(Setting).find();
+		const rows = await runWithoutRls(() => this.dataSource.getRepository(Setting).find());
 		const settings = parseRequestSettings(new Map(rows.map((row) => [row.key, row.value])));
 		const kinds = await this.services.usableKinds();
 		return {

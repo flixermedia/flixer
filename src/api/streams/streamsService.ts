@@ -122,8 +122,9 @@ export class StreamsService {
 
 	/** Same as listSessions for callers that have already checked access, such as the live socket. */
 	async fetchSessions(): Promise<StreamSessionsResponse> {
-		const response = await this.request("/streamer/admin/sessions", "GET");
-		const data = (await response.json()) as StreamerSessionsResponse;
+		const response = await this.request("/api/v1/admin/sessions", "GET");
+		const raw = (await response.json()) as { data?: StreamerSessionsResponse };
+		const data = raw.data ?? (raw as unknown as StreamerSessionsResponse);
 
 		const userIds = [...new Set(data.sessions.map((session) => session.userId).filter((id): id is string => !!id))];
 		const users = userIds.length ? await this.dataSource.getRepository(User).findBy({ id: In(userIds) }) : [];
@@ -137,7 +138,7 @@ export class StreamsService {
 
 	async cancelSession(sessionId: string, authorization?: string): Promise<void> {
 		await this.authService.requireAdmin(authorization);
-		const response = await this.request(`/streamer/admin/sessions/${encodeURIComponent(sessionId)}`, "DELETE", [404]);
+		const response = await this.request(`/api/v1/admin/sessions/${encodeURIComponent(sessionId)}`, "DELETE", [404]);
 		if (response.status === 404) {
 			throw new NotFound("Session not found. It may have already ended.");
 		}
@@ -146,8 +147,9 @@ export class StreamsService {
 	async getTranscodingCapabilities(authorization?: string): Promise<TranscodingCapabilitiesResponse> {
 		await this.authService.requireAdmin(authorization);
 		try {
-			const response = await this.request("/streamer/admin/transcoding/capabilities", "GET");
-			const data = (await response.json()) as Omit<TranscodingCapabilitiesResponse, "reachable">;
+			const response = await this.request("/api/v1/admin/transcoding/capabilities", "GET");
+			const raw = (await response.json()) as { data?: Omit<TranscodingCapabilitiesResponse, "reachable"> };
+			const data = raw.data ?? (raw as unknown as Omit<TranscodingCapabilitiesResponse, "reachable">);
 			return { reachable: true, ...data };
 		} catch {
 			return {
@@ -162,8 +164,9 @@ export class StreamsService {
 
 	async testTranscoding(input: TranscodingTestInput, authorization?: string): Promise<TranscodingTestResponse> {
 		await this.authService.requireAdmin(authorization);
-		const response = await this.request("/streamer/admin/transcoding/test", "POST", [], input, 20_000);
-		return (await response.json()) as TranscodingTestResponse;
+		const response = await this.request("/api/v1/admin/transcoding/test", "POST", [], input, 20_000);
+		const raw = (await response.json()) as { data?: TranscodingTestResponse };
+		return raw.data ?? (raw as unknown as TranscodingTestResponse);
 	}
 
 	private async request(path: string, method: string, allowedStatuses: number[] = [], body?: unknown, timeoutMs = REQUEST_TIMEOUT_MS): Promise<Response> {

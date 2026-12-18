@@ -10,6 +10,7 @@ import { AdminIndexerController } from "./adminIndexerController.js";
 import { AdminIndexerService } from "./adminIndexerService.js";
 import { IndexerClient } from "./indexerClient.js";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { RlsDataSource } from "../../datasources/rlsDataSource.datasource.js";
 import { NetworkSharesService } from "../networkShares/networkSharesService.js";
 
 @Configuration({})
@@ -39,6 +40,7 @@ describe("folder scan endpoint", () => {
 				{ token: LiveService, use: live },
 				{ token: AdminIndexerService, use: {} },
 				{ token: DefaultDataSource, use: {} },
+				{ token: RlsDataSource, use: {} },
 				{ token: NetworkSharesService, use: { $onInit: vi.fn(), $onDestroy: vi.fn() } },
 			],
 		});
@@ -59,14 +61,14 @@ describe("folder scan endpoint", () => {
 		const accepted = await app.inject({ method: "POST", url, headers: { authorization: "Bearer test" }, payload });
 		expect(accepted.statusCode).toBe(200);
 		expect(libraries.scanPaths).toHaveBeenCalledWith(id, payload.folders);
-		expect(indexer.request).toHaveBeenCalledWith("POST", "/internal/scan", {
-			body: {
+		expect(indexer.request).toHaveBeenCalledWith("POST", "/api/v1/library/scans", {
+			body: expect.objectContaining({
 				libraryId: id,
 				force: false,
 				trickplayOnly: false,
 				jobs: [],
 				paths: ["/media/Movies/Selected"],
-			},
+			}),
 		});
 	});
 
@@ -91,13 +93,13 @@ describe("folder scan endpoint", () => {
 			payload: { force: true },
 		});
 		expect(response.statusCode).toBe(200);
-		expect(indexer.request).toHaveBeenLastCalledWith("POST", "/internal/scan", {
-			body: {
+		expect(indexer.request).toHaveBeenLastCalledWith("POST", "/api/v1/library/scans", {
+			body: expect.objectContaining({
 				libraryId: id,
 				force: true,
 				trickplayOnly: false,
 				jobs: [],
-			},
+			}),
 		});
 	});
 });

@@ -23,7 +23,7 @@ describe("logger administration request logs", () => {
 		setLogSuccessfulApiRequests(false);
 	});
 
-	it.each(["/api/internal/ai/logger-configuration", "/api/internal/logger/indexer"])("sanitizes credential responses at %s", (url) => {
+	it.each(["/api/internal/ai/logger-configuration", "/api/v1/internal/logger/indexer"])("sanitizes credential responses at %s", (url) => {
 		const ctx = new DIContext({ id: "ai-logger" });
 		ctx.request = { method: "GET", url, headers: {}, body: {}, query: {}, params: {} };
 		const result = alterRequestLog("info", { event: "request.end", status: 200, response: { token: "private" } }, ctx);

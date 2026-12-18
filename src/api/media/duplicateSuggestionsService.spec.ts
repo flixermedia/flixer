@@ -61,6 +61,8 @@ describe("DuplicateSuggestionsService", () => {
 		expect(query.mock.calls[0]?.[0]).toContain("item.is_placeholder = false");
 		expect(query.mock.calls[0]?.[0]).toContain("lower(provider.key) <> 'tmdbset'");
 		expect(query.mock.calls[0]?.[0]).toContain("GROUP BY library_id, type, kind, provider, provider_id");
+		expect(query.mock.calls[0]?.[0]).toContain("COUNT(DISTINCT NULLIF(btrim(tmdb_id), '')) > 1");
+		expect(query.mock.calls[0]?.[0]).toContain("COUNT(DISTINCT NULLIF(btrim(tvdb_id), '')) > 1");
 		expect(query.mock.calls[0]?.[0]).not.toMatch(/title\s*,\s*year\s+HAVING/i);
 		expect(query.mock.calls[0]?.[1]).toEqual([25, 25, 10]);
 	});

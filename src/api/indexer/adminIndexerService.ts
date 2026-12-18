@@ -83,7 +83,7 @@ export class AdminIndexerService {
 	async status(): Promise<IndexerStatus> {
 		const stored = (await this.settings.forIndexer()).concurrency;
 		try {
-			const [scans, stats, concurrency] = await Promise.all([this.indexer.request<{ scans?: IndexerScan[] }>("GET", "/internal/scans"), this.indexer.request<IndexerStats>("GET", "/internal/stats"), this.indexer.request<{ concurrency?: Record<string, number>; max?: number }>("GET", "/internal/concurrency")]);
+			const [scans, stats, concurrency] = await Promise.all([this.indexer.request<{ scans?: IndexerScan[] }>("GET", "/api/v1/library/scans"), this.indexer.request<IndexerStats>("GET", "/api/v1/library/stats"), this.indexer.request<{ concurrency?: Record<string, number>; max?: number }>("GET", "/api/v1/queues/concurrency")]);
 			return {
 				reachable: true,
 				scans: scans?.scans ?? [],

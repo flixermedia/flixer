@@ -30,7 +30,7 @@ describe("LoginExceptionFilter", () => {
 		response.setHeaders.mockReturnValue(response);
 		response.contentType.mockReturnValue(response);
 		response.status.mockReturnValue(response);
-		const ctx = { env, request: { url: "/api/auth/login?source=test" }, response } as unknown as BaseContext;
+		const ctx = { env, request: { url: "/api/v1/auth/login?source=test" }, response } as unknown as BaseContext;
 		const error = new Unauthorized("Invalid username or password.");
 		Object.assign(error, { errors: [{ secret: "private" }] });
 		new LoginExceptionFilter().catch(error, ctx);
@@ -47,17 +47,17 @@ describe("LoginExceptionFilter", () => {
 		response.status.mockReturnValue(response);
 		const error = new TooManyRequests("Too many sign-in attempts. Try again later.");
 		error.setHeader("Retry-After", "60");
-		new LoginExceptionFilter().catch(error, { request: { url: "/api/auth/login" }, response } as unknown as BaseContext);
+		new LoginExceptionFilter().catch(error, { request: { url: "/api/v1/auth/login" }, response } as unknown as BaseContext);
 		expect(response.setHeaders).toHaveBeenCalledWith({ "Retry-After": "60" });
 		expect(response.status).toHaveBeenCalledWith(429);
 	});
 
 	it("sanitizes login errors and compares failure latency through the Fastify pipeline", async () => {
-		const platform = await PlatformFastify.bootstrap({ mount: { "/api": [TestAuthController] }, env: Env.DEV, httpPort: false, httpsPort: false, logger: { disableBootstrapLog: true, logRequest: false } });
+		const platform = await PlatformFastify.bootstrap({ mount: { "/api/v1": [TestAuthController] }, env: Env.DEV, httpPort: false, httpsPort: false, logger: { disableBootstrapLog: true, logRequest: false } });
 		try {
 			await platform.listen(false);
 			const server = platform.app.getApp() as FastifyInstance;
-			const response = await server.inject({ method: "POST", url: "/api/auth/login" });
+			const response = await server.inject({ method: "POST", url: "/api/v1/auth/login" });
 			expect(response.statusCode).toBe(401);
 			expect(response.json()).toMatchObject({ message: "Invalid username or password.", status: 401 });
 			expect(response.json()).not.toHaveProperty("stack");
@@ -73,7 +73,7 @@ describe("LoginExceptionFilter", () => {
 			for (let index = 0; index < 6; index++) {
 				for (const username of index % 2 === 0 ? (["known", "unknown"] as const) : (["unknown", "known"] as const)) {
 					const started = performance.now();
-					const response = await server.inject({ method: "POST", url: "/api/auth/login", payload: { username, password: "wrong-password" } });
+					const response = await server.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username, password: "wrong-password" } });
 					samples[username].push(performance.now() - started);
 					expect(response.statusCode).toBe(401);
 					expect(response.json()).toMatchObject({ message: "Invalid username or password.", status: 401 });
@@ -88,9 +88,9 @@ describe("LoginExceptionFilter", () => {
 			}
 			expect(Math.abs(samples.known[3] - samples.unknown[3])).toBeLessThan(150);
 			expect(Math.abs(samples.known[5] - samples.unknown[5])).toBeLessThan(250);
-			const additional = await Promise.all(Array.from({ length: 4 }, () => server.inject({ method: "POST", url: "/api/auth/login", payload: { username: "known", password: "wrong-password" } })));
+			const additional = await Promise.all(Array.from({ length: 4 }, () => server.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "known", password: "wrong-password" } })));
 			for (const attempt of additional) expect(attempt.statusCode).toBe(401);
-			const limited = await server.inject({ method: "POST", url: "/api/auth/login", payload: { username: "KNOWN", password: "wrong-password" } });
+			const limited = await server.inject({ method: "POST", url: "/api/v1/auth/login", payload: { username: "KNOWN", password: "wrong-password" } });
 			expect(limited.statusCode).toBe(429);
 			expect(limited.headers["retry-after"]).toMatch(/^\d+$/);
 			expect(limited.json()).not.toHaveProperty("stack");

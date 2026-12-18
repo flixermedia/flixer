@@ -3,6 +3,7 @@ import { BadRequest, NotFound } from "@tsed/exceptions";
 import { Inject, Injectable } from "@tsed/di";
 import { DataSource } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { runWithoutRls } from "../../datasources/rlsContext.js";
 import { Setting } from "../../entities/setting.entity.js";
 import { AuthService } from "../auth/authService.js";
 import { SENTRY_SETTING_KEYS, SentryService } from "../../sentry/sentryService.js";
@@ -70,22 +71,23 @@ export class SettingsService {
 
 	async list(authorization?: string): Promise<PublicSetting[]> {
 		const actor = await this.authService.getAuthenticatedUser(authorization);
-		const settings = await this.dataSource.getRepository(Setting).find({
-			where: actor.role === "admin" ? undefined : { isPublic: true },
-			order: { key: "ASC" },
-		});
+		const query = () =>
+			this.dataSource.getRepository(Setting).find({
+				where: actor.role === "admin" ? undefined : { isPublic: true },
+				order: { key: "ASC" },
+			});
+		const settings = actor.role === "admin" ? await query() : await runWithoutRls(query);
 
 		return settings.map((setting) => this.toPublicSetting(setting));
 	}
 
 	async getRegistrationStatus(): Promise<{ registrationEnabled: boolean; serverName: string; loginBanner: string }> {
-		const repository = this.dataSource.getRepository(Setting);
-		const setting = await repository.findOneBy({ key: "registration_enabled" });
+		const setting = await runWithoutRls(() => this.dataSource.getRepository(Setting).findOneBy({ key: "registration_enabled" }));
 		if (!setting || typeof setting.value !== "boolean") {
 			throw new Error("The registration_enabled setting is missing or invalid.");
 		}
 		const text = async (key: string) => {
-			const value = (await repository.findOneBy({ key }))?.value;
+			const value = (await runWithoutRls(() => this.dataSource.getRepository(Setting).findOneBy({ key })))?.value;
 			return typeof value === "string" ? value : "";
 		};
 

@@ -259,7 +259,7 @@ export class RadioBroadcastService {
 		const signingInput = `${base64Url(JSON.stringify({ alg: "HS256", typ: "JWT" }))}.${base64Url(JSON.stringify(claims))}`;
 		const signature = createHmac("sha256", secret).update(signingInput).digest("base64url");
 		const streamerPublicUrl = (appConfig().get("streamerPublicUrl") || "").replace(/\/+$/, "");
-		return `${streamerPublicUrl}/streamer/radio/${signingInput}.${signature}`;
+		return `${streamerPublicUrl}/streamer/api/v1/radio/${signingInput}.${signature}`;
 	}
 
 	getNowPlaying(stationId: string, fallbackName = "Flixer Radio", fallbackTagline = "Your AI-Curated Music Station"): RadioNowPlaying {
@@ -456,7 +456,7 @@ export class RadioBroadcastService {
 		if (djBreak) {
 			const audioId = this.registerPendingDjAudio(djBreak.filePath);
 			djInstruction = {
-				audioUrl: `/api/streamer/radio/dj-audio/${audioId}`,
+				audioUrl: `/api/v1/streamer/radio/dj-audio/${audioId}`,
 				durationMs: djBreak.durationMs,
 				transcript: djBreak.transcript,
 				generator: djBreak.generator,
@@ -640,7 +640,7 @@ export class RadioBroadcastService {
 		const signature = createHmac("sha256", secret).update(signingInput).digest("base64url");
 		const streamerPublicUrl = (appConfig().get("streamerPublicUrl") || "").replace(/\/+$/, "");
 		const bitrate = station.audioBitrateKbps || 192;
-		const ingestWsUrl = `${streamerPublicUrl}/streamer/radio/ingest/${signingInput}.${signature}?bitrate=${bitrate}`;
+		const ingestWsUrl = `${streamerPublicUrl}/streamer/api/v1/radio/ingest/${signingInput}.${signature}?bitrate=${bitrate}`;
 
 		return {
 			ingestWsUrl,
@@ -687,7 +687,7 @@ export class RadioBroadcastService {
 	private async assertStreamerReachable(): Promise<void> {
 		const baseUrl = (appConfig().get("streamerInternalUrl") || "http://localhost:8091").replace(/\/+$/, "");
 		try {
-			const response = await fetch(`${baseUrl}/streamer/healthz`, {
+			const response = await fetch(`${baseUrl}/healthz`, {
 				method: "GET",
 				signal: AbortSignal.timeout(2000),
 			});
@@ -704,7 +704,7 @@ export class RadioBroadcastService {
 		const baseUrl = (appConfig().get("streamerInternalUrl") || "http://localhost:8091").replace(/\/+$/, "");
 		let response: Response;
 		try {
-			response = await fetch(`${baseUrl}/streamer/admin/radio/stations/${encodeURIComponent(stationId)}/${action}`, {
+			response = await fetch(`${baseUrl}/api/v1/admin/radio/stations/${encodeURIComponent(stationId)}/${action}`, {
 				method: "POST",
 				headers: {
 					authorization: `Bearer ${this.adminKey()}`,

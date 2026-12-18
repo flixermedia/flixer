@@ -220,7 +220,7 @@ describe("AdminMediaService", () => {
 
 		await service.update(item.id, { providerIds: { imdb: "tt-fixed", tvdb: null } });
 
-		expect(request).toHaveBeenCalledWith("POST", "/internal/nfo/write", {
+		expect(request).toHaveBeenCalledWith("POST", "/api/v1/library/nfo", {
 			body: expect.objectContaining({
 				libraryId: item.libraryId,
 				itemType: "episode",
@@ -374,7 +374,7 @@ describe("AdminMediaService", () => {
 
 		await service.refresh(item.id, true);
 
-		expect(request).toHaveBeenCalledWith("POST", "/internal/refresh", {
+		expect(request).toHaveBeenCalledWith("POST", "/api/v1/library/refresh", {
 			body: {
 				libraryId: item.libraryId,
 				path: item.path,

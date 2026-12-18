@@ -5,7 +5,7 @@ import { AI_SIGNATURE_HEADER, AI_TIMESTAMP_HEADER, verifyAiRequest } from "../ai
 import { LoggerService } from "./loggerService.js";
 import { requireProtectedProducerTransport, type ProducerRequestContext } from "./secureProducerRequest.js";
 
-const PATH = "/api/internal/ai/logger-configuration";
+const PATH = "/api/v1/internal/ai/logger-configuration";
 
 /** Provides AI's application-bound ingestion credential to authenticated service instances. */
 @Controller("/internal/ai")

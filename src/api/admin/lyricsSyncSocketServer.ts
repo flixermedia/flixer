@@ -6,6 +6,7 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { appConfig } from "../../config/store/appConfig.js";
 import { CLOSE_UNAUTHORIZED, closeCodeFor } from "../../utils/socketCloseCodes.js";
 import { AuthService } from "../auth/authService.js";
+import { WsTunnelServer } from "../../ws/wsTunnelServer.js";
 
 export const LYRICS_SYNC_WS_PATH = "/api/admin/media/lyrics/live";
 
@@ -42,19 +43,40 @@ export class LyricsSyncSocketServer {
 	constructor(
 		private readonly authService: AuthService,
 		@Inject(PlatformApplication) private readonly platformApp: PlatformApplication<{ server?: Server }>,
+		@Inject(WsTunnelServer) private readonly wsTunnel?: WsTunnelServer,
 	) {}
 
 	$onReady(): void {
-		const server = this.platformApp.getApp().server;
-		if (!server) {
-			logger().warn("Lyrics sync live updates are unavailable: the HTTP server could not be located.");
-			return;
-		}
-		server.on("upgrade", this.onUpgrade);
-		this.heartbeat = setInterval(() => this.pingClients(), HEARTBEAT_INTERVAL_MS);
-		this.heartbeat.unref();
-		this.server = server;
-		logger().info(`Lyrics sync live updates are available on ${LYRICS_SYNC_WS_PATH}.`);
+		this.wsTunnel?.registerChannel("lyrics-sync:*", (channel, identity, send) => {
+			if (!identity.isAdmin) throw new Error("Admin access required");
+			const rawItemId = channel.slice("lyrics-sync:".length);
+			if (!AuthService.isUuid(rawItemId)) {
+				send({ type: "status", itemId: rawItemId, status: "failed", progress: 0, error: "Invalid track identifier." });
+				return { unsubscribe: () => undefined };
+			}
+			const itemId = rawItemId.toLowerCase();
+			const aiUrl = appConfig().get("aiUrl") || "http://ai:8094";
+			const secret = appConfig().get("appSecret");
+			if (!secret || Buffer.byteLength(secret) < 32) {
+				send({ type: "status", itemId, status: "failed", progress: 0, error: "AI service authentication is not configured." });
+				return { unsubscribe: () => undefined };
+			}
+			const wsUrl = new URL(`/api/v1/lyrics/ws/${encodeURIComponent(itemId)}`, `${aiUrl.replace(/\/+$/, "")}/`);
+			wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
+			const upstream = new WebSocket(wsUrl.toString(), { headers: { "x-flixer-internal-token": secret } });
+			upstream.on("message", (data) => {
+				try {
+					const payload = JSON.parse(String(data)) as Record<string, unknown>;
+					send({ type: typeof payload.type === "string" ? payload.type : "status", ...payload });
+				} catch {
+					// Ignore malformed upstream frames.
+				}
+			});
+			upstream.on("error", () => {
+				send({ type: "status", itemId, status: "failed", progress: 0, error: "Lost connection to AI service." });
+			});
+			return { unsubscribe: () => upstream.close() };
+		});
 	}
 
 	$onDestroy(): void {
@@ -149,7 +171,7 @@ export class LyricsSyncSocketServer {
 				this.send(ws, { type: "status", itemId, status: "failed", progress: 0, error: "AI service authentication is not configured." });
 				return;
 			}
-			const wsUrl = new URL(`/v1/lyrics/ws/${encodeURIComponent(itemId)}`, `${aiUrl.replace(/\/+$/, "")}/`);
+			const wsUrl = new URL(`/api/v1/lyrics/ws/${encodeURIComponent(itemId)}`, `${aiUrl.replace(/\/+$/, "")}/`);
 			wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
 
 			const upstream = new WebSocket(wsUrl.toString(), {

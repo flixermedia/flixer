@@ -135,7 +135,7 @@
 					if (checking || reloading) return;
 					checking = true;
 
-					fetch("/api/setup/status", { cache: "no-store" })
+					fetch("/api/v1/setup/status", { cache: "no-store" })
 						.then(function (res) {
 							if (!res.ok) throw new Error("Server unavailable");
 							return res.json();

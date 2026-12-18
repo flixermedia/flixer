@@ -6,6 +6,7 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { AuthService } from "../auth/authService.js";
 import { CLOSE_UNAUTHORIZED } from "../../utils/socketCloseCodes.js";
 import { RadioBroadcastService, type RadioNowPlaying } from "./radioBroadcastService.js";
+import { WsTunnelServer } from "../../ws/wsTunnelServer.js";
 
 export const RADIO_WS_PATH = "/api/radio/ws";
 const AUTH_TIMEOUT_MS = 5_000;
@@ -140,20 +141,16 @@ export class RadioGateway {
 		private readonly authService: AuthService,
 		private readonly broadcast: RadioBroadcastService,
 		@Inject(PlatformApplication) private readonly platformApp: PlatformApplication<{ server?: Server }>,
+		@Inject(WsTunnelServer) private readonly wsTunnel?: WsTunnelServer,
 	) {}
 
 	$onReady(): void {
-		const server = this.platformApp.getApp().server;
-		if (!server) {
-			logger().warn("Flixer Radio WebSocket unavailable: HTTP server not found.");
-			return;
-		}
-		this.socketServer = new RadioSocketServer(async (token) => {
-			await this.authService.getAuthenticatedUser(`Bearer ${token}`);
-		}, this.broadcast);
-		this.socketServer.attach(server);
+		this.wsTunnel?.registerChannel("radio", (_channel, _identity, send) => {
+			send({ type: "state", state: this.broadcast.getState() });
+			const unsub = this.broadcast.onStateChange((state) => send({ type: "state", state }));
+			return { unsubscribe: unsub };
+		});
 		void this.broadcast.syncPermanentStations();
-		logger().info(`Flixer Radio WebSocket available on ${RADIO_WS_PATH}.`);
 	}
 
 	$onDestroy(): void {

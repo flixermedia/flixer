@@ -3,6 +3,8 @@ import { PlatformApplication } from "@tsed/platform-http";
 import type { Server } from "node:http";
 import { AuthService } from "../api/auth/authService.js";
 import { LIVE_LOG_PATH, LiveLogSocketServer } from "./liveLogSocketServer.js";
+import { liveLogHub } from "./liveLogHub.js";
+import { WsTunnelServer } from "../ws/wsTunnelServer.js";
 
 /** Attaches the live log WebSocket to flixer's HTTP server once it is listening. */
 @Injectable()
@@ -13,18 +15,16 @@ export class LiveLogService {
 	constructor(
 		private readonly authService: AuthService,
 		@Inject(PlatformApplication) private readonly platformApp: PlatformApplication<{ server?: Server }>,
+		@Inject(WsTunnelServer) private readonly wsTunnel?: WsTunnelServer,
 	) {}
 
 	$onReady(): void {
-		const server = this.platformApp.getApp().server;
-		if (!server) {
-			logger().warn("Live logs are unavailable: the HTTP server could not be located.");
-			return;
-		}
-
-		this.socketServer = new LiveLogSocketServer((token) => this.authService.requireAdmin(`Bearer ${token}`));
-		this.socketServer.attach(server);
-		logger().info(`Live logs are streaming on ${LIVE_LOG_PATH}.`);
+		this.wsTunnel?.registerChannel("logs", (_channel, identity, send) => {
+			if (!identity.isAdmin) throw new Error("Admin access required");
+			send({ type: "snapshot", entries: liveLogHub.snapshot() });
+			const unsub = liveLogHub.subscribe((entry) => send({ type: "log", entry }));
+			return { unsubscribe: unsub };
+		});
 	}
 
 	$onDestroy(): void {

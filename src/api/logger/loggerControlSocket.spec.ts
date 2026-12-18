@@ -41,7 +41,7 @@ describe("protected logger control socket", () => {
 		try {
 			expect(statSync(socketPath).mode & 0o777).toBe(0o666);
 			await expect(startLoggerControlSocket(socketPath, { producerIngestConfiguration: issue })).rejects.toThrow("already in use");
-			const path = "/api/internal/logger/indexer";
+			const path = "/api/v1/internal/logger/indexer";
 			const timestamp = String(Math.floor(Date.now() / 1000));
 			expect((await send(path)).status).toBe(401);
 			expect(issue).not.toHaveBeenCalled();
@@ -54,7 +54,7 @@ describe("protected logger control socket", () => {
 			expect(JSON.parse(response.body)).toMatchObject({ endpoint: "https://logger.example" });
 			expect(issue).toHaveBeenCalledWith("flixer-indexer");
 			expect((await send(path + "?token=hidden", { "x-indexer-timestamp": timestamp, "x-indexer-signature": signature })).status).toBe(404);
-			const aiPath = "/api/internal/ai/logger-configuration";
+			const aiPath = "/api/v1/internal/ai/logger-configuration";
 			const ai = aiSignature(secret, timestamp, "GET", aiPath, new Uint8Array());
 			expect((await send(aiPath, { "x-flixer-ai-timestamp": timestamp, "x-flixer-ai-signature": ai })).status).toBe(200);
 			expect(issue).toHaveBeenCalledWith("flixer-ai");

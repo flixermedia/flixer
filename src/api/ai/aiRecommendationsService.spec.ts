@@ -41,7 +41,7 @@ describe("AiRecommendationsService", () => {
 		expect(traceparent?.split("-")[1]).not.toBe("0".repeat(32));
 		expect(traceparent?.split("-")[2]).not.toBe("0".repeat(16));
 		expect(fetch).toHaveBeenCalledWith(
-			new URL("/v1/recommend", "http://ai:8094/"),
+			new URL("/api/v1/recommendations", "http://ai:8094/"),
 			expect.objectContaining({
 				method: "POST",
 				headers: expect.objectContaining({ "x-flixer-internal-token": process.env.APP_SECRET }),

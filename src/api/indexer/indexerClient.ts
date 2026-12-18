@@ -46,7 +46,7 @@ export class IndexerClient {
 		return (appConfig().get("indexerUrl") || DEFAULT_INDEXER_URL).replace(/\/+$/, "");
 	}
 
-	async request<T = unknown>(method: "GET" | "POST", path: string, options: IndexerRequestOptions = {}): Promise<T> {
+	async request<T = unknown>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, options: IndexerRequestOptions = {}): Promise<T> {
 		const body = options.body === undefined ? new Uint8Array() : Buffer.from(JSON.stringify(options.body));
 		const url = new URL(this.baseUrl() + path);
 		for (const [name, value] of Object.entries(options.query ?? {})) {
@@ -79,16 +79,18 @@ export class IndexerClient {
 			payload = null;
 		}
 		if (!response.ok) {
-			const message = (payload as { error?: string } | null)?.error;
+			const errObj = (payload as { error?: string | { message?: string } } | null)?.error;
+			const message = typeof errObj === "string" ? errObj : errObj?.message;
 			throw new Exception(response.status >= 500 ? 502 : response.status, message ?? `flixer-indexer returned status ${response.status}.`);
 		}
-		return payload as T;
+		const wrapped = payload as { data?: T } | null;
+		return (wrapped && typeof wrapped === "object" && "data" in wrapped ? wrapped.data : payload) as T;
 	}
 
 	/** Fetches an artwork file from the indexer's disk. The path travels in the signed body. */
 	async fetchImage(path: string): Promise<{ data: Buffer; contentType: string }> {
 		const body = Buffer.from(JSON.stringify({ path }));
-		const url = new URL(`${this.baseUrl()}/internal/image`);
+		const url = new URL(`${this.baseUrl()}/api/v1/media/images`);
 		const headers = { ...signIndexerRequest("POST", url.pathname, body), "content-type": "application/json" };
 		const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
 		let response: Response;
@@ -115,7 +117,7 @@ export class IndexerClient {
 	/** Whether the indexer has a downloaded theme song for the item; defaults to false if unreachable. */
 	async hasTheme(task: IndexerThemeTask): Promise<boolean> {
 		const body = Buffer.from(JSON.stringify(task));
-		const url = new URL(`${this.baseUrl()}/internal/theme/exists`);
+		const url = new URL(`${this.baseUrl()}/api/v1/media/themes/exists`);
 		try {
 			const response = await fetch(url, {
 				method: "POST",
@@ -126,8 +128,8 @@ export class IndexerClient {
 			if (!response.ok) {
 				return false;
 			}
-			const payload = (await response.json()) as { exists?: boolean };
-			return payload.exists === true;
+			const payload = (await response.json()) as { data?: { exists?: boolean }; exists?: boolean };
+			return (payload.data?.exists ?? payload.exists) === true;
 		} catch {
 			return false;
 		}
@@ -136,7 +138,7 @@ export class IndexerClient {
 	/** Checks a batch of media items for downloaded theme songs on disk. */
 	async checkThemes(items: Array<{ id: string; task: IndexerThemeTask }>): Promise<Array<{ id: string; location: "alongside" | "cache"; path: string; sizeBytes: number; updatedAt: string }>> {
 		if (items.length === 0) return [];
-		const payload = await this.request<{ found?: Array<{ id: string; location: "alongside" | "cache"; path: string; sizeBytes: number; updatedAt: string }> }>("POST", "/internal/themes/check", {
+		const payload = await this.request<{ found?: Array<{ id: string; location: "alongside" | "cache"; path: string; sizeBytes: number; updatedAt: string }> }>("POST", "/api/v1/media/themes/check", {
 			body: { items },
 		});
 		return payload?.found ?? [];
@@ -145,7 +147,7 @@ export class IndexerClient {
 	/** An item's downloaded theme song, or null when the indexer has none. */
 	async fetchTheme(task: IndexerThemeTask): Promise<Buffer | null> {
 		const body = Buffer.from(JSON.stringify(task));
-		const url = new URL(`${this.baseUrl()}/internal/theme`);
+		const url = new URL(`${this.baseUrl()}/api/v1/media/themes`);
 		let response: Response;
 		try {
 			response = await fetch(url, {
@@ -169,7 +171,7 @@ export class IndexerClient {
 	/** Fetches a person photo through the indexer, which downloads it once and serves it from its cache. */
 	async fetchPersonImage(id: string, photoUrl: string, refresh = false): Promise<{ data: Buffer; mime: string }> {
 		const body = Buffer.from(JSON.stringify({ id, url: photoUrl, ...(refresh ? { refresh: true } : {}) }));
-		const url = new URL(`${this.baseUrl()}/internal/people/image`);
+		const url = new URL(`${this.baseUrl()}/api/v1/people/images`);
 		let response: Response;
 		try {
 			response = await fetch(url, {
@@ -192,12 +194,12 @@ export class IndexerClient {
 
 	/** Serves an already-cached person photo from flixer-indexer's providers/people cache. */
 	async getCachedPersonImage(id: string): Promise<{ data: Buffer; mime: string }> {
-		const url = new URL(`${this.baseUrl()}/internal/people/image/${encodeURIComponent(id)}`);
+		const url = new URL(`${this.baseUrl()}/api/v1/people/${encodeURIComponent(id)}/image`);
 		let response: Response;
 		try {
 			response = await fetch(url, {
 				method: "GET",
-				headers: signIndexerRequest("GET", url.pathname),
+				headers: signIndexerRequest("GET", url.pathname, ""),
 				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 			});
 		} catch {
@@ -214,7 +216,7 @@ export class IndexerClient {
 
 	/** Stores an admin-uploaded custom person photo in flixer-indexer's providers/people cache. */
 	async uploadPersonImage(id: string, buffer: Buffer): Promise<void> {
-		const url = new URL(`${this.baseUrl()}/internal/people/image/${encodeURIComponent(id)}`);
+		const url = new URL(`${this.baseUrl()}/api/v1/people/${encodeURIComponent(id)}/image`);
 		let response: Response;
 		try {
 			response = await fetch(url, {
@@ -233,12 +235,12 @@ export class IndexerClient {
 
 	/** Removes a cached person photo from flixer-indexer's providers/people cache. */
 	async deletePersonImage(id: string): Promise<void> {
-		const url = new URL(`${this.baseUrl()}/internal/people/image/${encodeURIComponent(id)}`);
+		const url = new URL(`${this.baseUrl()}/api/v1/people/${encodeURIComponent(id)}/image`);
 		let response: Response;
 		try {
 			response = await fetch(url, {
 				method: "DELETE",
-				headers: signIndexerRequest("DELETE", url.pathname),
+				headers: signIndexerRequest("DELETE", url.pathname, ""),
 				signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 			});
 		} catch {
@@ -252,7 +254,7 @@ export class IndexerClient {
 	/** Looks up a person's biography through the indexer; resolves to null when none exists. */
 	async fetchPersonBio(name: string, kind: string): Promise<{ description: string; biography: string; url: string; source: string; imageUrl?: string } | null> {
 		try {
-			return await this.request("POST", "/internal/people/bio", { body: { name, kind }, timeoutMs: 8_000 });
+			return await this.request("POST", "/api/v1/people/bio", { body: { name, kind }, timeoutMs: 8_000 });
 		} catch (error) {
 			if ((error as { status?: number }).status === 404) {
 				return null;
@@ -263,11 +265,11 @@ export class IndexerClient {
 
 	/** Asks the indexer to re-read settings and libraries; failures are not fatal because the indexer also polls. */
 	async reloadSettings(): Promise<void> {
-		await this.request("POST", "/internal/settings/reload").catch(() => undefined);
+		await this.request("POST", "/api/v1/settings/reload").catch(() => undefined);
 	}
 
 	async pluginStatuses(): Promise<IndexerPluginStatus[]> {
-		const response = await this.request<{ plugins?: IndexerPluginStatus[] }>("GET", "/internal/plugins", {
+		const response = await this.request<{ plugins?: IndexerPluginStatus[] }>("GET", "/api/v1/plugins", {
 			timeoutMs: 5_000,
 		});
 		return Array.isArray(response.plugins) ? response.plugins : [];

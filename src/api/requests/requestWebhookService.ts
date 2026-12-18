@@ -162,7 +162,7 @@ export class RequestWebhookService {
 		let queued = 0;
 		let alreadyQueued = 0;
 		for (const target of uniqueTargets.values()) {
-			const result = await this.indexer.request<{ queued?: boolean; alreadyQueued?: boolean }>("POST", "/internal/refresh", {
+			const result = await this.indexer.request<{ queued?: boolean; alreadyQueued?: boolean }>("POST", "/api/v1/library/refresh", {
 				body: { libraryId: service.libraryId, path: target.path, itemType: target.itemType, priority: true },
 			});
 			if (result.queued) queued++;

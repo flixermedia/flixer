@@ -9,6 +9,7 @@ import { cleanupExpiredOidcArtifacts } from "../api/oidc/oidcCleanup.js";
 import { synchronizeSettings } from "../config/settingsSync.js";
 import { appConfig } from "../config/store/appConfig.js";
 import { cleanupExpiredUserSessions } from "../jobs/sessionCleanupJob.js";
+import { wrapRlsDataSource } from "./rlsContext.js";
 
 export const DefaultDataSource = injectable(Symbol.for("DefaultDataSource"))
 	.type("typeorm:datasource")
@@ -42,7 +43,7 @@ export const DefaultDataSource = injectable(Symbol.for("DefaultDataSource"))
 		await cleanupExpiredOidcArtifacts(dataSource);
 		logger().info("Connected to PostgreSQL.");
 
-		return dataSource;
+		return wrapRlsDataSource(dataSource);
 	})
 	.hooks({
 		$onDestroy(source) {

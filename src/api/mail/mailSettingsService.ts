@@ -2,6 +2,7 @@ import { Inject, Injectable } from "@tsed/di";
 import { BadRequest } from "@tsed/exceptions";
 import { DataSource } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { runWithoutRls } from "../../datasources/rlsContext.js";
 import { MailServerSettings, type UserAddressMode } from "../../entities/mailServerSettings.entity.js";
 import { normalizeDomain, parseAddress } from "./mailAddress.js";
 
@@ -35,8 +36,10 @@ export class MailSettingsService {
 	}
 
 	async get(): Promise<MailServerSettingsView> {
-		const repo = this.dataSource.getRepository(MailServerSettings);
-		const row = (await repo.findOneBy({ id: 1 })) ?? (await repo.save(repo.create({ id: 1 })));
+		const row = await runWithoutRls(async () => {
+			const repo = this.dataSource.getRepository(MailServerSettings);
+			return (await repo.findOneBy({ id: 1 })) ?? (await repo.save(repo.create({ id: 1 })));
+		});
 		return {
 			inboundEnabled: row.inboundEnabled,
 			inboundPort: row.inboundPort,
