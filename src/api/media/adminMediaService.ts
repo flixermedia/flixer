@@ -581,7 +581,7 @@ export class AdminMediaService {
 					};
 					if (item.seasonNumber !== null && item.seasonNumber !== undefined) fields.season = String(item.seasonNumber);
 					if (item.episodeNumber !== null && item.episodeNumber !== undefined) fields.episode = String(item.episodeNumber);
-					await this.indexer.request("POST", "/internal/nfo/write", {
+					await this.indexer.request("POST", "/api/v1/library/nfo", {
 						body: {
 							libraryId: item.libraryId,
 							itemType: item.type,
@@ -613,7 +613,7 @@ export class AdminMediaService {
 		const series = item.type === "season" || item.type === "episode" ? await this.findSeriesParent(item) : null;
 		const episodeOrderRaw = item.type === "series" ? item.metadata?.episodeOrder : series?.metadata?.episodeOrder;
 		const episodeOrder = typeof episodeOrderRaw === "string" && ["aired", "dvd", "absolute"].includes(episodeOrderRaw) ? episodeOrderRaw : undefined;
-		return this.indexer.request("POST", "/internal/refresh", {
+		return this.indexer.request("POST", "/api/v1/library/refresh", {
 			body: {
 				libraryId: item.libraryId,
 				path: item.path,
@@ -902,7 +902,7 @@ export class AdminMediaService {
 		if (!item.path) {
 			throw new BadRequest("Track audio path is unavailable.");
 		}
-		const { url, secret } = this.aiTarget("/v1/lyrics/auto-sync");
+		const { url, secret } = this.aiTarget("/api/v1/lyrics/sync");
 		const response = await fetch(url, {
 			method: "POST",
 			headers: {

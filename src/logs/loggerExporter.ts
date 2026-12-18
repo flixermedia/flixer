@@ -260,7 +260,7 @@ export class LoggerExporter {
 			this.controller = new AbortController();
 			let serverDelay = 0;
 			try {
-				const response = await fetch(`${current.endpoint}/api/logs/batch`, {
+				const response = await fetch(`${current.endpoint}/api/v1/logs`, {
 					method: "POST",
 					headers: { authorization: `Bearer ${current.token}`, "content-type": "application/json", "x-flixer-log-schema": "1" },
 					body,
@@ -322,8 +322,9 @@ export class LoggerExporter {
 				}
 				chunks.push(value);
 			}
-			const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { accepted?: unknown };
-			return payload.accepted === expected;
+			const payload = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { data?: { accepted?: unknown }; accepted?: unknown };
+			const accepted = payload?.data && typeof payload.data === "object" ? payload.data.accepted : payload?.accepted;
+			return accepted === expected;
 		} finally {
 			reader.releaseLock();
 		}

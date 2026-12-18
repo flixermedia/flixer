@@ -391,7 +391,7 @@ export class BuddyUserFederationService {
 				try {
 					const res = await this.httpClient.getJson<
 						Array<{ remoteUserId: string; username: string; displayName: string | null; hasAvatar: boolean; profileVisibility: "public" | "friends" | "hidden" }>
-					>(buddy.advertisedEndpoint, `/api/federation/v1/users/search?q=${encodeURIComponent(query)}`, {
+					>(buddy.advertisedEndpoint, `/api/v1/federation/users/search?q=${encodeURIComponent(query)}`, {
 						signed: true,
 						timeoutMs: 4000,
 						actor: this.toActorInput(localUser),
@@ -449,7 +449,7 @@ export class BuddyUserFederationService {
 				displayName: string | null;
 				hasAvatar: boolean;
 				profileVisibility: "public" | "friends" | "hidden";
-			}>(buddy.advertisedEndpoint, `/api/federation/v1/users/${encodeURIComponent(remoteUserId)}/profile`, {
+			}>(buddy.advertisedEndpoint, `/api/v1/federation/users/${encodeURIComponent(remoteUserId)}/profile`, {
 				signed: true,
 				timeoutMs: 5000,
 				actor: this.toActorInput(localUser),
@@ -497,7 +497,7 @@ export class BuddyUserFederationService {
 	async getRemoteUserAvatar(buddyServerId: string, remoteUserId: string): Promise<{ buffer: Buffer; contentType: string }> {
 		const buddy = await this.dataSource.getRepository(BuddyServer).findOneBy({ id: buddyServerId, status: "connected" });
 		if (!buddy) throw new NotFound("Buddy server not connected.");
-		const res = await this.httpClient.getBuffer(buddy.advertisedEndpoint, `/api/federation/v1/users/${encodeURIComponent(remoteUserId)}/avatar`, {
+		const res = await this.httpClient.getBuffer(buddy.advertisedEndpoint, `/api/v1/federation/users/${encodeURIComponent(remoteUserId)}/avatar`, {
 			signed: true,
 			actor: { userId: buddy.id, username: "flixer", displayName: "Flixer Server" },
 		});
@@ -549,7 +549,7 @@ export class BuddyUserFederationService {
 		}
 		const res = await this.httpClient.postJson<{ status?: "pending" | "accepted"; message?: string }>(
 			buddy.advertisedEndpoint,
-			"/api/federation/v1/friends/request",
+			"/api/v1/federation/friends/request",
 			{ targetUserId: remoteUserId },
 			{ signed: true, actor: this.toActorInput(localUser) },
 		);
@@ -594,7 +594,7 @@ export class BuddyUserFederationService {
 
 		const res = await this.httpClient.postJson<{ status?: string; message?: string }>(
 			buddy.advertisedEndpoint,
-			"/api/federation/v1/friends/accept",
+			"/api/v1/federation/friends/accept",
 			{ targetUserId: remoteUserId },
 			{ signed: true, actor: this.toActorInput(localUser) },
 		);
@@ -611,7 +611,7 @@ export class BuddyUserFederationService {
 		const buddy = await this.dataSource.getRepository(BuddyServer).findOneBy({ id: buddyServerId });
 		if (buddy && buddy.status === "connected") {
 			await this.httpClient
-				.postJson(buddy.advertisedEndpoint, "/api/federation/v1/friends/remove", { targetUserId: remoteUserId }, { signed: true, actor: this.toActorInput(localUser) })
+				.postJson(buddy.advertisedEndpoint, "/api/v1/federation/friends/remove", { targetUserId: remoteUserId }, { signed: true, actor: this.toActorInput(localUser) })
 				.catch(() => undefined);
 		}
 		await this.dataSource.getRepository(FederatedFriendship).delete({ localUserId: localUser.id, buddyServerId, remoteUserId });

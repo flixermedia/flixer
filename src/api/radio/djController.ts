@@ -410,7 +410,7 @@ export class DjController {
 				bpm,
 				musicalKey,
 				coverUrl: hasAnyImages
-					? `/api/radio/tracks/${encodeURIComponent(row.id)}/cover?token=${encodeURIComponent(streamToken)}`
+					? `/api/v1/radio/tracks/${encodeURIComponent(row.id)}/cover?token=${encodeURIComponent(streamToken)}`
 					: null,
 			});
 		}

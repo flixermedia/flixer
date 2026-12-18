@@ -40,19 +40,19 @@ export class AiRecommendationsService {
 	async recommend(userId: string, request: RecommendationRequest): Promise<RecommendationResponse> {
 		this.validate(request);
 		await this.ensureEnabled();
-		return this.call("/v1/recommend", { ...request, user_id: userId });
+		return this.call("/api/v1/recommendations", { ...request, user_id: userId });
 	}
 
 	async refresh(userId: string, request: RecommendationRequest): Promise<RecommendationResponse> {
 		this.validate(request);
 		await this.ensureEnabled();
-		return this.call("/v1/recommend/refresh", { ...request, user_id: userId });
+		return this.call("/api/v1/recommendations/refresh", { ...request, user_id: userId });
 	}
 
 	async similar(userId: string, itemId: string, request: RecommendationRequest): Promise<RecommendationResponse> {
 		this.validate(request);
 		await this.ensureEnabled();
-		return this.call("/v1/similar", { ...request, user_id: userId, item_id: itemId });
+		return this.call("/api/v1/recommendations/similar", { ...request, user_id: userId, item_id: itemId });
 	}
 
 	async configuration() {
@@ -123,7 +123,8 @@ export class AiRecommendationsService {
 
 		let result: unknown;
 		try {
-			result = await response.json();
+			const raw = (await response.json()) as { data?: unknown };
+			result = raw && typeof raw === "object" && "data" in raw ? raw.data : raw;
 		} catch {
 			throw new ServiceUnavailable("The AI recommendation service returned an invalid response.");
 		}

@@ -51,7 +51,7 @@ describe("PluginWasiRuntime", () => {
 		const { installation, indexerRequest, runtime, update } = setup();
 
 		await expect(runtime.invoke("flixer.example", "request", { id: "user-1", role: "user" }, { title: "Example" })).resolves.toEqual({ ok: true });
-		expect(indexerRequest).toHaveBeenCalledWith("POST", "/internal/plugins/invoke", {
+		expect(indexerRequest).toHaveBeenCalledWith("POST", "/api/v1/plugins/invoke", {
 			body: {
 				pluginId: "flixer.example",
 				input: {
@@ -96,7 +96,7 @@ describe("PluginWasiRuntime", () => {
 		});
 		expect(indexerRequest).toHaveBeenCalledWith(
 			"POST",
-			"/internal/plugins/invoke",
+			"/api/v1/plugins/invoke",
 			expect.objectContaining({
 				body: expect.objectContaining({
 					input: expect.objectContaining({ storage: { plugin: { theme: "light" } } }),

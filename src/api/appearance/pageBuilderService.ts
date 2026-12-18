@@ -3,6 +3,7 @@ import { BadRequest, NotFound } from "@tsed/exceptions";
 import { randomUUID } from "node:crypto";
 import { DataSource, Like } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { runWithoutRls } from "../../datasources/rlsContext.js";
 import { Setting } from "../../entities/setting.entity.js";
 import { AuthService } from "../auth/authService.js";
 import { LOGIN_LAYOUT_SETTING } from "./appearanceService.js";
@@ -49,7 +50,7 @@ export class PageBuilderService {
 	) {}
 
 	private async pages(): Promise<BuilderPage[]> {
-		const rows = await this.dataSource.getRepository(Setting).findBy({ key: Like(`${PREFIX}%`) });
+		const rows = await runWithoutRls(() => this.dataSource.getRepository(Setting).findBy({ key: Like(`${PREFIX}%`) }));
 		const pages = rows.map((row) => row.value as BuilderPage).filter((page) => page && typeof page.id === "string");
 		if (!pages.some((page) => page.id === LOGIN_ID)) pages.unshift(initialLogin());
 		return pages;
@@ -65,7 +66,7 @@ export class PageBuilderService {
 	}
 
 	private async site(): Promise<PageSiteSettings> {
-		const row = await this.dataSource.getRepository(Setting).findOneBy({ key: SITE_SETTING });
+		const row = await runWithoutRls(() => this.dataSource.getRepository(Setting).findOneBy({ key: SITE_SETTING }));
 		const value = row?.value as Partial<PageSiteSettings> | undefined;
 		return { homePageId: typeof value?.homePageId === "string" ? value.homePageId : null, navigationIds: Array.isArray(value?.navigationIds) ? value.navigationIds.filter((id): id is string => typeof id === "string") : [] };
 	}
@@ -234,7 +235,7 @@ export class PageBuilderService {
 	}
 
 	async publicPage(slug: string, authorization?: string): Promise<PublishedPage> {
-		const page = slug === LOGIN_ID ? ((await this.dataSource.getRepository(Setting).findOneBy({ key: `${PREFIX}${LOGIN_ID}` }))?.value as BuilderPage | undefined) : (await this.pages()).find((item) => item.kind === "page" && item.published?.slug === slug);
+		const page = slug === LOGIN_ID ? ((await runWithoutRls(() => this.dataSource.getRepository(Setting).findOneBy({ key: `${PREFIX}${LOGIN_ID}` })))?.value as BuilderPage | undefined) : (await this.pages()).find((item) => item.kind === "page" && item.published?.slug === slug);
 		if (!page?.published) throw new NotFound("Page not found.");
 		const safe = sanitizePageDraft({ title: page.published.title, slug: page.published.slug, access: page.published.access, draft: page.published }, page.kind);
 		if (safe.access === "signed-in") await this.auth.getAuthenticatedUser(authorization);

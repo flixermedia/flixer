@@ -32,7 +32,7 @@ export class MusicKaraokeService {
 	}
 
 	async prepare(itemId: string, startSeconds = 0): Promise<KaraokeStatusDto> {
-		const { url, secret } = this.aiTarget("/v1/karaoke/separate");
+		const { url, secret } = this.aiTarget("/api/v1/karaoke/jobs");
 		const response = await fetch(url, {
 			method: "POST",
 			headers: {
@@ -53,11 +53,12 @@ export class MusicKaraokeService {
 		if (!response.ok) {
 			throw new ServiceUnavailable(`The AI service returned HTTP ${response.status}.`);
 		}
-		return (await response.json()) as KaraokeStatusDto;
+		const parsed = (await response.json()) as { data?: KaraokeStatusDto };
+		return parsed.data ?? (parsed as unknown as KaraokeStatusDto);
 	}
 
 	async status(itemId: string): Promise<KaraokeStatusDto> {
-		const { url, secret } = this.aiTarget(`/v1/karaoke/status/${encodeURIComponent(itemId)}`);
+		const { url, secret } = this.aiTarget(`/api/v1/karaoke/jobs/${encodeURIComponent(itemId)}`);
 		const response = await fetch(url, {
 			headers: { "x-flixer-internal-token": secret },
 			signal: AbortSignal.timeout(10_000),
@@ -67,14 +68,15 @@ export class MusicKaraokeService {
 		if (!response.ok) {
 			throw new ServiceUnavailable(`The AI service returned HTTP ${response.status}.`);
 		}
-		return (await response.json()) as KaraokeStatusDto;
+		const parsed = (await response.json()) as { data?: KaraokeStatusDto };
+		return parsed.data ?? (parsed as unknown as KaraokeStatusDto);
 	}
 
 	async openStemStream(itemId: string, stem: string, range?: string): Promise<Response> {
 		if (stem !== "vocals" && stem !== "instrumental") {
 			throw new BadRequest("Stem must be vocals or instrumental.");
 		}
-		const { url, secret } = this.aiTarget(`/v1/karaoke/stems/${encodeURIComponent(itemId)}/${stem}`);
+		const { url, secret } = this.aiTarget(`/api/v1/karaoke/jobs/${encodeURIComponent(itemId)}/stems/${stem}`);
 		const headers: Record<string, string> = { "x-flixer-internal-token": secret };
 		if (range) {
 			headers.range = range;
@@ -101,7 +103,7 @@ export class MusicKaraokeService {
 		if (!Number.isInteger(chunkIndex) || chunkIndex < 0) {
 			throw new BadRequest("Invalid chunk index.");
 		}
-		const { url, secret } = this.aiTarget(`/v1/karaoke/chunks/${encodeURIComponent(itemId)}/${chunkIndex}/${stem}`);
+		const { url, secret } = this.aiTarget(`/api/v1/karaoke/jobs/${encodeURIComponent(itemId)}/chunks/${chunkIndex}/${stem}`);
 		const response = await fetch(url, {
 			headers: { "x-flixer-internal-token": secret },
 			signal: AbortSignal.timeout(30_000),

@@ -232,7 +232,7 @@ export class LoggerService {
 		const previousPendingUrl = store.get("loggerPendingPairingUrl");
 		const previousPendingToken = store.get("loggerPendingPairingToken");
 		const previousPendingExpiry = store.get("loggerPendingPairingExpiry");
-		retentionPolicy(await this.request(endpoint, request.manageToken, "GET", "/api/logger/retention"));
+		retentionPolicy(await this.request(endpoint, request.manageToken, "GET", "/api/v1/admin/retention"));
 		const ingest = await this.issueCredential(endpoint, request.manageToken, "ingest", 364 * 86_400_000);
 		if (this.pairingInProgress || store.get("loggerUrl") !== previousEndpoint || store.get("loggerManageToken") !== previousToken || store.get("loggerPendingPairingUrl") !== previousPendingUrl || store.get("loggerPendingPairingToken") !== previousPendingToken || store.get("loggerPendingPairingExpiry") !== previousPendingExpiry) {
 			throw new Exception(409, "Logger configuration changed; retry registration.");
@@ -275,7 +275,7 @@ export class LoggerService {
 		}
 		this.pairingInProgress = true;
 		try {
-			const payload = await this.request(endpoint, undefined, "POST", "/api/logger/pairings/redeem", { token: request.pairingToken });
+			const payload = await this.request(endpoint, undefined, "POST", "/api/v1/pairings/redeem", { token: request.pairingToken });
 			if (!payload || typeof payload !== "object" || !("deployment_id" in payload) || payload.deployment_id !== request.deploymentId || !("token" in payload) || typeof payload.token !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(payload.token) || !("credential" in payload) || !payload.credential || typeof payload.credential !== "object" || !("scope" in payload.credential) || payload.credential.scope !== "manage" || !("expires_at" in payload.credential) || typeof payload.credential.expires_at !== "string" || !Number.isFinite(Date.parse(payload.credential.expires_at)) || Date.parse(payload.credential.expires_at) <= Date.now()) {
 				throw new Exception(502, "The logger returned invalid pairing information.");
 			}
@@ -321,7 +321,7 @@ export class LoggerService {
 		const previousEndpoint = store.get("loggerUrl");
 		const previousToken = store.get("loggerManageToken");
 		const locallyManaged = store.get("loggerLocalPending") === "true";
-		retentionPolicy(await this.request(endpoint, token, "GET", "/api/logger/retention"));
+		retentionPolicy(await this.request(endpoint, token, "GET", "/api/v1/admin/retention"));
 		const ingest = await this.issueCredential(endpoint, token, "ingest", 364 * 86_400_000);
 		if (store.get("loggerPendingPairingUrl") !== endpoint || store.get("loggerPendingPairingToken") !== token || store.get("loggerPendingPairingExpiry") !== expiry || store.get("loggerUrl") !== previousEndpoint || store.get("loggerManageToken") !== previousToken || (store.get("loggerLocalPending") === "true") !== locallyManaged) {
 			throw new Exception(409, "Logger configuration changed; retry pairing.");
@@ -384,7 +384,7 @@ export class LoggerService {
 			if (!validPairingDeployment(deploymentId)) throw new Error("Invalid local logger deployment ID.");
 			const expiresAt = new Date(Date.now() + 364 * 86_400_000).toISOString();
 			const credential = localManagementCredential(
-				await this.request(url.origin, owner, "POST", "/api/owner/credentials", {
+				await this.request(url.origin, owner, "POST", "/api/v1/owner/credentials", {
 					deployment_id: deploymentId,
 					expires_at: expiresAt,
 				}),
@@ -431,7 +431,7 @@ export class LoggerService {
 				const owner = localOwnerToken(ownerPath);
 				const expiresAt = new Date(Date.now() + 364 * 86_400_000).toISOString();
 				credential = localManagementCredential(
-					await this.request(endpoint, owner, "POST", "/api/owner/credentials", {
+					await this.request(endpoint, owner, "POST", "/api/v1/owner/credentials", {
 						deployment_id: deploymentId,
 						expires_at: expiresAt,
 					}),
@@ -443,7 +443,7 @@ export class LoggerService {
 				}
 				store.setMany({ loggerLocalRenewalToken: credential.token, loggerLocalRenewalExpiry: credential.expiry, loggerLocalRenewalBinding: binding });
 			}
-			retentionPolicy(await this.request(endpoint, credential.token, "GET", "/api/logger/retention"));
+			retentionPolicy(await this.request(endpoint, credential.token, "GET", "/api/v1/admin/retention"));
 			if (stopped()) return;
 			if (store.get("loggerUrl") !== endpoint || store.get("loggerManageToken") !== token || store.get("loggerManageExpiry") !== expiry || store.get("loggerLocalManaged") !== "true" || store.get("loggerLocalDeploymentId") !== deploymentId || store.get("loggerPendingPairingUrl") || store.get("loggerLocalRenewalToken") !== credential.token || store.get("loggerLocalRenewalExpiry") !== credential.expiry || store.get("loggerLocalRenewalBinding") !== binding) {
 				throw new Exception(409, "Logger configuration changed during local renewal.");
@@ -468,7 +468,7 @@ export class LoggerService {
 		const store = appConfig().persistent;
 		if (!store) throw new Exception(503, "The Flixer configuration store is unavailable.");
 		const { endpoint, token: manageToken } = this.credentials();
-		capacity(await this.request(endpoint, request.ownerToken, "GET", "/api/owner/capacity"));
+		capacity(await this.request(endpoint, request.ownerToken, "GET", "/api/v1/owner/capacity"));
 		if (store.get("loggerUrl") !== endpoint || store.get("loggerManageToken") !== manageToken) {
 			throw new Exception(409, "Logger configuration changed; retry owner registration.");
 		}
@@ -479,13 +479,13 @@ export class LoggerService {
 	async ownerCapacity(authorization?: string) {
 		await this.auth.requireAdmin(authorization);
 		const { endpoint, token } = this.ownerCredentials();
-		return capacity(await this.request(endpoint, token, "GET", "/api/owner/capacity"));
+		return capacity(await this.request(endpoint, token, "GET", "/api/v1/owner/capacity"));
 	}
 
 	async getCapacityPolicy(authorization?: string) {
 		await this.auth.requireAdmin(authorization);
 		const { endpoint, token } = this.ownerCredentials();
-		return capacityPolicy(await this.request(endpoint, token, "GET", "/api/owner/capacity-policy"));
+		return capacityPolicy(await this.request(endpoint, token, "GET", "/api/v1/owner/capacity-policy"));
 	}
 
 	async setCapacityPolicy(request: LoggerCapacityPolicyRequest, authorization?: string) {
@@ -495,7 +495,7 @@ export class LoggerService {
 		}
 		const { endpoint, token } = this.ownerCredentials();
 		return capacityPolicy(
-			await this.request(endpoint, token, "PUT", "/api/owner/capacity-policy", {
+			await this.request(endpoint, token, "PUT", "/api/v1/owner/capacity-policy", {
 				max_database_bytes: request.maxDatabaseBytes,
 				min_free_bytes: request.minFreeBytes,
 			}),
@@ -511,7 +511,7 @@ export class LoggerService {
 		const now = Date.now();
 		const expiresAt = new Date(now + request.minutes * 60_000).toISOString();
 		const managementExpiry = new Date(now + request.managementDays * 86_400_000).toISOString();
-		const payload = await this.request(endpoint, token, "POST", "/api/owner/pairings", {
+		const payload = await this.request(endpoint, token, "POST", "/api/v1/owner/pairings", {
 			deployment_id: request.deploymentId,
 			expires_at: expiresAt,
 			management_expiry: managementExpiry,
@@ -531,7 +531,7 @@ export class LoggerService {
 		if (!validPairingDeployment(deploymentId)) throw new BadRequest("Invalid deployment ID.");
 		const { endpoint, token } = this.ownerCredentials();
 		const query = new URLSearchParams({ deployment_id: deploymentId });
-		const payload = await this.request(endpoint, token, "GET", `/api/owner/pairings?${query}`);
+		const payload = await this.request(endpoint, token, "GET", `/api/v1/owner/pairings?${query}`);
 		if (!payload || typeof payload !== "object" || !("pairings" in payload) || !Array.isArray(payload.pairings) || payload.pairings.length > 100) {
 			throw new Exception(502, "The logger returned invalid pairing information.");
 		}
@@ -543,7 +543,7 @@ export class LoggerService {
 		if (!validPairingDeployment(deploymentId) || !/^[0-9a-f]{32}$/.test(id)) throw new BadRequest("Invalid pairing ID or deployment.");
 		const { endpoint, token } = this.ownerCredentials();
 		const query = new URLSearchParams({ deployment_id: deploymentId });
-		await this.request(endpoint, token, "DELETE", `/api/owner/pairings/${id}?${query}`);
+		await this.request(endpoint, token, "DELETE", `/api/v1/owner/pairings/${id}?${query}`);
 		return { revoked: true };
 	}
 
@@ -552,7 +552,7 @@ export class LoggerService {
 		if (!validPairingDeployment(deploymentId)) throw new BadRequest("Invalid deployment ID.");
 		const { endpoint, token } = this.ownerCredentials();
 		const query = new URLSearchParams({ deployment_id: deploymentId });
-		const payload = await this.request(endpoint, token, "GET", `/api/owner/credentials?${query}`);
+		const payload = await this.request(endpoint, token, "GET", `/api/v1/owner/credentials?${query}`);
 		if (!payload || typeof payload !== "object" || !("credentials" in payload) || !Array.isArray(payload.credentials) || payload.credentials.length > 100) {
 			throw new Exception(502, "The logger returned invalid credentials.");
 		}
@@ -569,7 +569,7 @@ export class LoggerService {
 		if (!validPairingDeployment(deploymentId) || !/^[0-9a-f]{32}$/.test(id)) throw new BadRequest("Invalid credential ID or deployment.");
 		const { endpoint, token } = this.ownerCredentials();
 		const query = new URLSearchParams({ deployment_id: deploymentId });
-		await this.request(endpoint, token, "DELETE", `/api/owner/credentials/${id}?${query}`);
+		await this.request(endpoint, token, "DELETE", `/api/v1/owner/credentials/${id}?${query}`);
 		return { revoked: true };
 	}
 
@@ -606,7 +606,7 @@ export class LoggerService {
 	async getRetention(authorization?: string) {
 		await this.auth.requireAdmin(authorization);
 		const { endpoint, token } = this.credentials();
-		return retentionPolicy(await this.request(endpoint, token, "GET", "/api/logger/retention"));
+		return retentionPolicy(await this.request(endpoint, token, "GET", "/api/v1/admin/retention"));
 	}
 
 	async health(authorization?: string) {
@@ -614,7 +614,7 @@ export class LoggerService {
 		const { endpoint, token } = this.credentials();
 		let payload: unknown;
 		try {
-			payload = await this.request(endpoint, token, "GET", "/api/health/ready");
+			payload = await this.request(endpoint, token, "GET", "/readyz");
 		} catch (error) {
 			if (!(error instanceof Exception)) throw error;
 			return { status: "unavailable" as const, exporter: loggerExporter.status() };
@@ -628,7 +628,7 @@ export class LoggerService {
 	async status(authorization?: string) {
 		await this.auth.requireAdmin(authorization);
 		const { endpoint, token } = this.credentials();
-		const payload = await this.request(endpoint, token, "GET", "/api/status");
+		const payload = await this.request(endpoint, token, "GET", "/api/v1/status");
 		if (!payload || typeof payload !== "object" || !("status" in payload) || payload.status !== "ready" || !("last_ingested_at" in payload) || (payload.last_ingested_at !== null && (typeof payload.last_ingested_at !== "string" || !Number.isFinite(Date.parse(payload.last_ingested_at))))) {
 			throw new Exception(502, "The logger returned an invalid status.");
 		}
@@ -670,7 +670,7 @@ export class LoggerService {
 		}
 		const { endpoint, token } = this.credentials();
 		return retentionPolicy(
-			await this.request(endpoint, token, "PUT", "/api/logger/retention", {
+			await this.request(endpoint, token, "PUT", "/api/v1/admin/retention", {
 				enabled: request.enabled,
 				days: request.days,
 				...(severityDays ? { severity_days: severityDays } : {}),
@@ -681,7 +681,7 @@ export class LoggerService {
 	async getIngestionPolicy(authorization?: string) {
 		await this.auth.requireAdmin(authorization);
 		const { endpoint, token } = this.credentials();
-		return ingestionPolicy(await this.request(endpoint, token, "GET", "/api/logger/ingestion-policy"));
+		return ingestionPolicy(await this.request(endpoint, token, "GET", "/api/v1/admin/ingestion-policy"));
 	}
 
 	async setIngestionPolicy(request: LoggerIngestionPolicyRequest, authorization?: string) {
@@ -696,7 +696,7 @@ export class LoggerService {
 		}
 		const { endpoint, token } = this.credentials();
 		return ingestionPolicy(
-			await this.request(endpoint, token, "PUT", "/api/logger/ingestion-policy", {
+			await this.request(endpoint, token, "PUT", "/api/v1/admin/ingestion-policy", {
 				events_per_second: request.eventsPerSecond,
 				burst: request.burst,
 				...(credentialEventsPerSecond === undefined
@@ -718,7 +718,7 @@ export class LoggerService {
 	async getQuota(authorization?: string) {
 		await this.auth.requireAdmin(authorization);
 		const { endpoint, token } = this.credentials();
-		return quotaPolicy(await this.request(endpoint, token, "GET", "/api/logger/quota"));
+		return quotaPolicy(await this.request(endpoint, token, "GET", "/api/v1/admin/quota"));
 	}
 
 	async setQuota(request: LoggerQuotaRequest, authorization?: string) {
@@ -727,13 +727,13 @@ export class LoggerService {
 			throw new BadRequest("The logger quota must be a whole number between 0 and 1125899906842624 bytes.");
 		}
 		const { endpoint, token } = this.credentials();
-		return quotaPolicy(await this.request(endpoint, token, "PUT", "/api/logger/quota", { max_bytes: request.maxBytes }));
+		return quotaPolicy(await this.request(endpoint, token, "PUT", "/api/v1/admin/quota", { max_bytes: request.maxBytes }));
 	}
 
 	async clearLogs(authorization?: string) {
 		await this.auth.requireAdmin(authorization);
 		const { endpoint, token } = this.credentials();
-		const payload = await this.request(endpoint, token, "POST", "/api/logs/clear");
+		const payload = await this.request(endpoint, token, "DELETE", "/api/v1/logs");
 		if (!payload || typeof payload !== "object" || !("cleared" in payload) || typeof payload.cleared !== "number" || !Number.isSafeInteger(payload.cleared) || payload.cleared < 0) {
 			throw new Exception(502, "The logger returned an invalid log-clear response.");
 		}
@@ -749,7 +749,7 @@ export class LoggerService {
 	async listCredentials(authorization?: string) {
 		await this.auth.requireAdmin(authorization);
 		const { endpoint, token } = this.credentials();
-		const payload = await this.request(endpoint, token, "GET", "/api/logger/credentials");
+		const payload = await this.request(endpoint, token, "GET", "/api/v1/admin/credentials");
 		if (!payload || typeof payload !== "object" || !("credentials" in payload) || !Array.isArray(payload.credentials) || payload.credentials.length > 100) {
 			throw new Exception(502, "The logger returned invalid credentials.");
 		}
@@ -769,7 +769,7 @@ export class LoggerService {
 		await this.auth.requireAdmin(authorization);
 		if (!/^[0-9a-f]{32}$/.test(id)) throw new BadRequest("Invalid logger credential ID.");
 		const { endpoint, token } = this.credentials();
-		await this.request(endpoint, token, "DELETE", `/api/logger/credentials/${id}`);
+		await this.request(endpoint, token, "DELETE", `/api/v1/admin/credentials/${id}`);
 		this.producerRevocationGeneration++;
 		const store = appConfig().persistent;
 		if (store && store.get("loggerUrl") === endpoint && store.get("loggerManageToken") === token) {
@@ -828,7 +828,7 @@ export class LoggerService {
 
 	private async issueCredential(endpoint: string, token: string, scope: "query" | "ingest", lifetime: number, app = "flixer") {
 		const expiresAt = new Date(Date.now() + lifetime).toISOString();
-		const payload = await this.request(endpoint, token, "POST", "/api/logger/credentials", {
+		const payload = await this.request(endpoint, token, "POST", "/api/v1/admin/credentials", {
 			scope,
 			expires_at: expiresAt,
 			...(scope === "ingest" ? { app } : {}),
@@ -893,7 +893,8 @@ export class LoggerService {
 				if (size > 64 * 1024) throw new Exception(502, "The logger response is too large.");
 				chunks.push(value);
 			}
-			return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+			const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as { data?: unknown };
+			return parsed && typeof parsed === "object" && "data" in parsed ? parsed.data : parsed;
 		} catch (error) {
 			await reader.cancel();
 			if (error instanceof Exception) throw error;

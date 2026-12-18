@@ -95,7 +95,7 @@ describe("setup api", () => {
 	let probes: Probes;
 
 	const context = (): SetupRequestContext => ({ isAdmin: async () => caller, adminExists: async () => admins, probes });
-	const call = (method: string, path: string, body: unknown = {}) => handleSetupRequest(method, `/api/setup${path}`, body, context());
+	const call = (method: string, path: string, body: unknown = {}) => handleSetupRequest(method, `/api/v1/setup${path}`, body, context());
 
 	beforeEach(() => {
 		directory = mkdtempSync(join(tmpdir(), "flixer-setup-"));
@@ -309,7 +309,7 @@ describe("setup api", () => {
 		admins = true;
 		store.setSetupState("completed");
 		const body = { publicUrl: "https://x.example.com/api", appUrl: "https://x.example.com", passkeyRpId: "x.example.com", passkeyOrigins: "https://x.example.com" };
-		const send = (confirmed: boolean) => handleSetupRequest("POST", "/api/setup/steps/urls", body, { ...context(), passwordConfirmed: async () => confirmed });
+		const send = (confirmed: boolean) => handleSetupRequest("POST", "/api/v1/setup/steps/urls", body, { ...context(), passwordConfirmed: async () => confirmed });
 
 		expect((await send(false))?.status).toBe(403);
 		expect((await call("POST", "/steps/urls", body))?.status).toBe(403);
@@ -361,7 +361,7 @@ describe("setup api", () => {
 		let wiped = false;
 		const clearRes = await handleSetupRequest(
 			"POST",
-			"/api/setup/reset",
+			"/api/v1/setup/reset",
 			{ confirm: "RESET", keepCache: false, wipeDatabase: true },
 			{
 				...context(),

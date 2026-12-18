@@ -104,14 +104,14 @@ describe("update versions", () => {
 			const repository = { findOneBy: vi.fn().mockResolvedValue(null), update: vi.fn().mockResolvedValue(undefined) };
 			const updater = {
 				token: () => "token",
-				call: vi.fn().mockImplementation(async () => new Response(JSON.stringify({ mode: "development", state: { run: null } }))),
+				call: vi.fn().mockImplementation(async () => new Response(JSON.stringify({ data: { mode: "development", state: { run: null } } }))),
 			};
 			const service = new UpdateService({ getRepository: () => repository } as never, {} as never, updater as never);
 			expect(await service.status()).toMatchObject({ updaterReachable: true, updaterMode: "development", canApply: false });
 			await expect(service.apply()).rejects.toThrow("Native development checkouts");
-			updater.call.mockImplementation(async () => new Response(JSON.stringify({ mode: "systemd", state: { run: null } })));
+			updater.call.mockImplementation(async () => new Response(JSON.stringify({ data: { mode: "systemd", state: { run: null } } })));
 			expect(await service.status()).toMatchObject({ updaterReachable: true, updaterMode: "systemd", canApply: true });
-			updater.call.mockImplementation(async () => new Response(JSON.stringify({ state: { run: null } })));
+			updater.call.mockImplementation(async () => new Response(JSON.stringify({ data: { state: { run: null } } })));
 			expect(await service.status()).toMatchObject({ updaterReachable: true, updaterMode: "compose", canApply: true });
 		});
 	});
@@ -152,10 +152,10 @@ describe("update versions", () => {
 			const updater = {
 				token: () => "token",
 				call: vi.fn().mockImplementation(async (path: string) => {
-					if (path === "/v1/status") {
-						return new Response(JSON.stringify({ version: "dev-0000001", mode: "compose", state: { run: null } }));
+					if (path === "/api/v1/system/status") {
+						return new Response(JSON.stringify({ data: { version: "dev-0000001", mode: "compose", state: { run: null } } }));
 					}
-					return new Response(JSON.stringify({ id: "run-1", status: "running", step: "starting", targets: {}, previous: {}, backup: null, error: null, log: [] }));
+					return new Response(JSON.stringify({ data: { id: "run-1", status: "running", step: "starting", targets: {}, previous: {}, backup: null, error: null, log: [] } }));
 				}),
 			};
 			const cloudEntitlements = {
@@ -186,10 +186,10 @@ describe("update versions", () => {
 			const updater = {
 				token: () => "token",
 				call: vi.fn().mockImplementation(async (path: string) => {
-					if (path === "/v1/status") {
-						return new Response(JSON.stringify({ version: "0.1.0", mode: "systemd", state: { run: null } }));
+					if (path === "/api/v1/system/status") {
+						return new Response(JSON.stringify({ data: { version: "0.1.0", mode: "systemd", state: { run: null } } }));
 					}
-					return new Response(JSON.stringify({ id: "run-2", status: "running", step: "starting", targets: {}, previous: {}, backup: null, error: null, log: [] }));
+					return new Response(JSON.stringify({ data: { id: "run-2", status: "running", step: "starting", targets: {}, previous: {}, backup: null, error: null, log: [] } }));
 				}),
 			};
 			const cloudEntitlements = {

@@ -8,8 +8,9 @@ import { NetworkSharesService } from "../api/networkShares/networkSharesService.
 import { OverviewService } from "../api/overview/overviewService.js";
 import { StreamsService } from "../api/streams/streamsService.js";
 import { isInvitesOnlyMode } from "../config/runtimeMode.js";
-import { LiveHub, type LiveTopic } from "./liveHub.js";
+import { isLiveTopic, LiveHub, type LiveTopic } from "./liveHub.js";
 import { LIVE_PATH, LiveSocketServer } from "./liveSocketServer.js";
+import { WsTunnelServer } from "../ws/wsTunnelServer.js";
 
 /** Owns the live admin socket and the hub that feeds it. Controllers call invalidate() after changing something. */
 @Injectable()
@@ -26,6 +27,7 @@ export class LiveService {
 		private readonly indexer: AdminIndexerService,
 		private readonly shares: NetworkSharesService,
 		@Inject(PlatformApplication) private readonly platformApp: PlatformApplication<{ server?: Server }>,
+		@Inject(WsTunnelServer) private readonly wsTunnel?: WsTunnelServer,
 	) {
 		this.hub.define("overview", { intervalMs: 10_000, load: () => this.overview.get() });
 		if (!isInvitesOnlyMode()) {
@@ -44,18 +46,15 @@ export class LiveService {
 	}
 
 	$onReady(): void {
-		const server = this.platformApp.getApp().server;
-		if (!server) {
-			logger().warn("Live updates are unavailable: the HTTP server could not be located.");
-			return;
-		}
-
-		this.socketServer = new LiveSocketServer(async (token) => {
-			const { session } = await this.authService.requireAdminSession(`Bearer ${token}`);
-			return { sessionId: session.id };
-		}, this.hub);
-		this.socketServer.attach(server);
-		logger().info(`Live admin updates are available on ${LIVE_PATH}.`);
+		this.wsTunnel?.registerChannel("live:*", (channel, identity, send) => {
+			if (!identity.isAdmin) throw new Error("Admin access required");
+			const topic = channel.slice("live:".length);
+			if (!isLiveTopic(topic)) throw new Error(`Unknown live topic: ${topic}`);
+			const unsub = this.hub.subscribe(topic, { sessionId: identity.userId }, (t, data) => {
+				send({ topic: t, data });
+			});
+			return { unsubscribe: unsub };
+		});
 	}
 
 	$onDestroy(): void {

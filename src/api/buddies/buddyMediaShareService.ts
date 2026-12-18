@@ -261,7 +261,7 @@ export class BuddyMediaShareService {
 							container: string | null;
 							transferPolicy: "stream_only" | "approval_required" | "auto";
 						}>;
-					}>(buddy.advertisedEndpoint, `/api/federation/v1/shares/discover?${qs.toString()}`, { signed: true, timeoutMs: 5000 });
+					}>(buddy.advertisedEndpoint, `/api/v1/federation/shares/discover?${qs.toString()}`, { signed: true, timeoutMs: 5000 });
 					if (res.status < 200 || res.status >= 300 || !Array.isArray(res.data?.items)) return;
 					for (const item of res.data.items) {
 						const tmdb = item.providerIds?.tmdb;
@@ -323,7 +323,7 @@ export class BuddyMediaShareService {
 		if (!buddy) throw new NotFound("Buddy server not found.");
 		const res = await this.httpClient.getBuffer(
 			buddy.advertisedEndpoint,
-			`/api/federation/v1/shares/items/${encodeURIComponent(remoteItemId)}/poster`,
+			`/api/v1/federation/shares/items/${encodeURIComponent(remoteItemId)}/poster`,
 			{ signed: true, timeoutMs: 8000 },
 		);
 		if (res.status < 200 || res.status >= 300 || res.data.length === 0) {
@@ -349,7 +349,7 @@ export class BuddyMediaShareService {
 
 		const res = await this.httpClient.postJson<{ transferId: string; status: "approved" | "pending_approval"; totalBytes: number | null; contentHash: string | null; message?: string }>(
 			buddy.advertisedEndpoint,
-			"/api/federation/v1/shares/requests",
+			"/api/v1/federation/shares/requests",
 			{ itemId: input.remoteItemId, adminUserId },
 			{ signed: true },
 		);
@@ -423,7 +423,7 @@ export class BuddyMediaShareService {
 		if (transfer.remoteTransferId && transfer.status === "pending_approval") {
 			const statusRes = await this.httpClient.getJson<{ status: string }>(
 				buddy.advertisedEndpoint,
-				`/api/federation/v1/shares/transfers/${encodeURIComponent(transfer.remoteTransferId)}/status`,
+				`/api/v1/federation/shares/transfers/${encodeURIComponent(transfer.remoteTransferId)}/status`,
 				{ signed: true },
 			);
 			if (statusRes.data?.status === "approved") {
@@ -476,7 +476,7 @@ export class BuddyMediaShareService {
 				const rangeHeader = total > 0 ? `bytes=${offset}-${Math.min(offset + CHUNK_SIZE_BYTES - 1, total - 1)}` : undefined;
 				const res = await this.httpClient.getBuffer(
 					buddy.advertisedEndpoint,
-					`/api/federation/v1/shares/transfers/${encodeURIComponent(transfer.remoteTransferId)}/file`,
+					`/api/v1/federation/shares/transfers/${encodeURIComponent(transfer.remoteTransferId)}/file`,
 					{ signed: true, timeoutMs: 60_000, headers: rangeHeader ? { range: rangeHeader } : undefined },
 				);
 				if (res.status < 200 || res.status >= 300) {

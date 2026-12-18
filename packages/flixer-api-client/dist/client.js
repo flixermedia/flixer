@@ -54,3 +54,140 @@ export function createFlixerApiClient(axiosInstance = axios) {
         },
     });
 }
+/** Extracts `data` from a standardized `{ data, meta? }` API envelope, or throws on `{ error }`. */
+export function unwrapEnvelope(payload) {
+    if (payload && typeof payload === "object") {
+        const record = payload;
+        if ("error" in record && record.error && typeof record.error === "object") {
+            const err = record.error;
+            throw new Error(typeof err.message === "string" ? err.message : "Flixer API error");
+        }
+        if ("data" in record) {
+            return record.data;
+        }
+    }
+    return payload;
+}
+/** Framework-agnostic multiplexed `/api/v1/ws` tunnel client with auth, reconnect, and channel re-subscription. */
+export function createWsTunnel(options) {
+    const WS = options.WebSocketImpl ?? globalThis.WebSocket;
+    const reconnectMs = options.reconnectDelayMs ?? 3000;
+    const listeners = new Map();
+    let socket = null;
+    let ready = false;
+    let closed = false;
+    let reconnectTimer = null;
+    let seq = 0;
+    const sendFrame = (frame) => {
+        if (socket && socket.readyState === WS.OPEN) {
+            socket.send(JSON.stringify(frame));
+        }
+    };
+    const scheduleReconnect = () => {
+        if (closed || listeners.size === 0 || reconnectTimer)
+            return;
+        reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            connect();
+        }, reconnectMs);
+    };
+    const connect = () => {
+        if (closed || socket)
+            return;
+        const ws = new WS(options.url);
+        socket = ws;
+        ready = false;
+        ws.onopen = async () => {
+            const token = await options.getToken();
+            if (!token || socket !== ws) {
+                ws.close();
+                return;
+            }
+            ws.send(JSON.stringify({ type: "auth", token }));
+        };
+        ws.onmessage = (event) => {
+            let msg;
+            try {
+                msg = JSON.parse(typeof event.data === "string" ? event.data : String(event.data));
+            }
+            catch {
+                return;
+            }
+            if (msg.type === "ready") {
+                ready = true;
+                options.onStatusChange?.(true);
+                for (const channel of listeners.keys()) {
+                    sendFrame({ type: "subscribe", channel, id: `sub-${++seq}` });
+                }
+                return;
+            }
+            if (msg.type === "event" && typeof msg.channel === "string") {
+                const subs = listeners.get(msg.channel);
+                if (subs) {
+                    for (const cb of subs)
+                        cb(msg.data);
+                }
+            }
+        };
+        ws.onclose = () => {
+            if (socket === ws) {
+                socket = null;
+                ready = false;
+                options.onStatusChange?.(false);
+                scheduleReconnect();
+            }
+        };
+        ws.onerror = () => {
+            ws.close();
+        };
+    };
+    const subscribe = (channel, onEvent) => {
+        let set = listeners.get(channel);
+        const isFirstForChannel = !set;
+        if (!set) {
+            set = new Set();
+            listeners.set(channel, set);
+        }
+        set.add(onEvent);
+        if (closed)
+            closed = false;
+        if (!socket) {
+            connect();
+        }
+        else if (ready && isFirstForChannel) {
+            sendFrame({ type: "subscribe", channel, id: `sub-${++seq}` });
+        }
+        return () => {
+            const current = listeners.get(channel);
+            if (!current)
+                return;
+            current.delete(onEvent);
+            if (current.size === 0) {
+                listeners.delete(channel);
+                if (ready)
+                    sendFrame({ type: "unsubscribe", channel });
+            }
+            if (listeners.size === 0 && socket) {
+                socket.close();
+                socket = null;
+                ready = false;
+            }
+        };
+    };
+    const send = (channel, payload) => {
+        if (!ready)
+            return;
+        sendFrame({ type: "send", channel, payload });
+    };
+    const close = () => {
+        closed = true;
+        if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+        }
+        socket?.close();
+        socket = null;
+        ready = false;
+    };
+    return { subscribe, send, connect, close };
+}

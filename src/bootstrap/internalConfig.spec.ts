@@ -114,23 +114,23 @@ describe("internal config and shared secrets", () => {
 
 		it("serves setup routes while unprotected, rejects bad bodies and oversized requests", async () => {
 			const post = (path: string, body: string) => fetch(base + path, { method: "POST", headers: { "content-type": "application/json" }, body });
-			expect((await fetch(base + "/api/setup/progress")).status).toBe(200);
-			expect((await post("/api/setup/steps/redis", "{not json")).status).toBe(400);
-			expect((await post("/api/setup/steps/redis", JSON.stringify({ redisUrl: "redis://redis:6379" }))).status).toBe(200);
+			expect((await fetch(base + "/api/v1/setup/progress")).status).toBe(200);
+			expect((await post("/api/v1/setup/steps/redis", "{not json")).status).toBe(400);
+			expect((await post("/api/v1/setup/steps/redis", JSON.stringify({ redisUrl: "redis://redis:6379" }))).status).toBe(200);
 			expect(store.get("redisUrl")).toBe("redis://redis:6379");
-			expect((await post("/api/setup/steps/redis", JSON.stringify({ x: "a".repeat(70_000) }))).status).toBe(413);
-			expect((await fetch(base + "/api/other")).status).toBe(503);
+			expect((await post("/api/v1/setup/steps/redis", JSON.stringify({ x: "a".repeat(70_000) }))).status).toBe(413);
+			expect((await fetch(base + "/api/v1/other")).status).toBe(503);
 		});
 
 		it("locks setup routes once setup is completed", async () => {
 			store.setSetupState("completed");
-			expect((await fetch(base + "/api/setup/progress")).status).toBe(403);
+			expect((await fetch(base + "/api/v1/setup/progress")).status).toBe(403);
 		});
 
 		it("rejects unsigned, wrongly signed and expired requests", async () => {
 			const path = internalConfigPath("indexer");
 			expect((await fetch(base + path)).status).toBe(401);
-			const wrongPath = signIndexerRequest("GET", "/api/indexer/settings", new Uint8Array());
+			const wrongPath = signIndexerRequest("GET", "/api/v1/indexer/settings", new Uint8Array());
 			expect((await fetch(base + path, { headers: wrongPath })).status).toBe(401);
 			const old = signIndexerRequest("GET", path, new Uint8Array(), Date.now() - 3_600_000);
 			expect((await fetch(base + path, { headers: old })).status).toBe(401);

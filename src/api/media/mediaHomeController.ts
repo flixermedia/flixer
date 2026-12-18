@@ -332,7 +332,7 @@ export class MediaHomeController {
 			const buddy = await this.dataSource.getRepository(BuddyServer).findOneBy({ id: remote.buddyServerId, status: "connected" });
 			if (!buddy) throw error;
 			const qs = width ? `?w=${width}` : "";
-			const res = await this.buddyHttp.getBuffer(buddy.advertisedEndpoint, `/api/federation/v1/items/${remote.remoteItemId}/images/${index}${qs}`, { signed: true });
+			const res = await this.buddyHttp.getBuffer(buddy.advertisedEndpoint, `/api/v1/federation/items/${remote.remoteItemId}/images/${index}${qs}`, { signed: true });
 			if (res.status < 200 || res.status >= 300) {
 				throw new NotFound("Image not found.");
 			}

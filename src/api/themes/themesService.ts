@@ -2,6 +2,7 @@ import { Inject, Injectable } from "@tsed/di";
 import { BadRequest, NotFound } from "@tsed/exceptions";
 import { DataSource } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { runWithoutRls } from "../../datasources/rlsContext.js";
 import { MediaItem } from "../../entities/mediaItem.entity.js";
 import { MediaLibrary } from "../../entities/mediaLibrary.entity.js";
 import { Setting } from "../../entities/setting.entity.js";
@@ -39,7 +40,7 @@ export class ThemesService {
 	) {}
 
 	async enabled(): Promise<boolean> {
-		const row = await this.dataSource.getRepository(Setting).findOneBy({ key: THEMES_ENABLED_KEY });
+		const row = await runWithoutRls(() => this.dataSource.getRepository(Setting).findOneBy({ key: THEMES_ENABLED_KEY }));
 		return row?.value === true;
 	}
 
@@ -101,7 +102,7 @@ export class ThemesService {
 			const items = rows.map(themeTaskFor).filter((task): task is IndexerThemeTask => task !== null);
 			eligible += items.length;
 			if (items.length > 0) {
-				const result = await this.indexer.request<{ queued: number }>("POST", "/internal/themes/queue", {
+				const result = await this.indexer.request<{ queued: number }>("POST", "/api/v1/media/themes/queue", {
 					body: { items },
 				});
 				queued += result?.queued ?? 0;

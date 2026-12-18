@@ -271,7 +271,7 @@ export class BuddyMetadataSyncService {
 		if (!remoteItemId) {
 			const matchRes = await this.httpClient.postJson<{ matches: Array<{ matchedItemId: string | null }> }>(
 				buddy.advertisedEndpoint,
-				"/api/federation/v1/metadata/match",
+				"/api/v1/federation/metadata/match",
 				{
 					queries: [
 						{
@@ -299,7 +299,7 @@ export class BuddyMetadataSyncService {
 			segments: Array<{ type: string; startMs: number; endMs: number; source: string }>;
 			hasTheme: boolean;
 			hasTrickplay: boolean;
-		}>(buddy.advertisedEndpoint, `/api/federation/v1/metadata/items/${encodeURIComponent(remoteItemId)}`, { signed: true });
+		}>(buddy.advertisedEndpoint, `/api/v1/federation/metadata/items/${encodeURIComponent(remoteItemId)}`, { signed: true });
 
 		if (bundleRes.status < 200 || bundleRes.status >= 300 || !bundleRes.data) {
 			throw new BadRequest("Buddy server declined metadata exchange.");
@@ -337,7 +337,7 @@ export class BuddyMetadataSyncService {
 				try {
 					const imgRes = await this.httpClient.getBuffer(
 						buddy.advertisedEndpoint,
-						`/api/federation/v1/items/${encodeURIComponent(bundle.itemId)}/images/${img.index}`,
+						`/api/v1/federation/items/${encodeURIComponent(bundle.itemId)}/images/${img.index}`,
 						{ signed: true },
 					);
 					if (imgRes.status >= 200 && imgRes.status < 300 && imgRes.data.length > 0) {
@@ -367,7 +367,7 @@ export class BuddyMetadataSyncService {
 			try {
 				const themeRes = await this.httpClient.getBuffer(
 					buddy.advertisedEndpoint,
-					`/api/federation/v1/metadata/items/${encodeURIComponent(bundle.itemId)}/theme`,
+					`/api/v1/federation/metadata/items/${encodeURIComponent(bundle.itemId)}/theme`,
 					{ signed: true },
 				);
 				if (themeRes.status >= 200 && themeRes.status < 300 && themeRes.data.length > 0) {
@@ -387,7 +387,7 @@ export class BuddyMetadataSyncService {
 			try {
 				const tpRes = await this.httpClient.getBuffer(
 					buddy.advertisedEndpoint,
-					`/api/federation/v1/metadata/items/${encodeURIComponent(bundle.itemId)}/trickplay/index.json`,
+					`/api/v1/federation/metadata/items/${encodeURIComponent(bundle.itemId)}/trickplay/index.json`,
 					{ signed: true },
 				);
 				if (tpRes.status >= 200 && tpRes.status < 300 && tpRes.data.length > 0) {

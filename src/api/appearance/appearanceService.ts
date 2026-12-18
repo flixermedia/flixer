@@ -3,6 +3,7 @@ import { BadRequest, Forbidden, NotFound } from "@tsed/exceptions";
 import { randomUUID } from "node:crypto";
 import { DataSource, In } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { runWithoutRls } from "../../datasources/rlsContext.js";
 import { Setting } from "../../entities/setting.entity.js";
 import { Theme } from "../../entities/theme.entity.js";
 import { ThemeVersion } from "../../entities/themeVersion.entity.js";
@@ -115,7 +116,7 @@ export class AppearanceService {
 	}
 
 	private async readSettings(): Promise<{ activeThemeId: string; userSelectionEnabled: boolean; selectableThemeIds: string[]; schedules: ThemeSchedule[]; libraryAccents: Record<string, string>; loginLayout: LoginLayout; liquidGlassEnabled: boolean }> {
-		const rows = await this.dataSource.getRepository(Setting).findBy({ key: In([...APPEARANCE_SETTING_KEYS]) });
+		const rows = await runWithoutRls(() => this.dataSource.getRepository(Setting).findBy({ key: In([...APPEARANCE_SETTING_KEYS]) }));
 		const value = (key: string) => rows.find((row) => row.key === key)?.value;
 		const active = value(ACTIVE_THEME_SETTING);
 		const selectable = value(SELECTABLE_THEMES_SETTING);
@@ -334,7 +335,7 @@ export class AppearanceService {
 		];
 		const custom = theme ? this.rasterIcon(theme) : null;
 		if (theme && custom) {
-			icons.unshift({ src: `/api/appearance/icon/${theme.id}`, sizes: `${custom.width}x${custom.height}`, type: "image/png" });
+			icons.unshift({ src: `/api/v1/appearance/icon/${theme.id}`, sizes: `${custom.width}x${custom.height}`, type: "image/png" });
 		}
 		return {
 			name,

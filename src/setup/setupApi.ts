@@ -174,7 +174,7 @@ async function completionBlockers(context: Pick<SetupRequestContext, "adminExist
  */
 export async function handleSetupRequest(method: string, path: string, body: unknown, context: SetupRequestContext): Promise<SetupResponse | null> {
 
-	const route = /^\/api\/setup(\/.*)?$/.exec(path)?.[1] ?? "";
+	const route = /^\/api\/v1\/setup(\/.*)?$/.exec(path)?.[1] ?? "";
 	const stepRoute = /^\/steps\/([a-z]+)(\/test)?$/.exec(route);
 	const handled = (method === "GET" && route === "/progress") || (method === "POST" && (stepRoute !== null || route === "/flow" || route === "/complete" || route === "/reset" || route === "/providers/verify"));
 	if (method === "POST" && route === "/recovery/request") {

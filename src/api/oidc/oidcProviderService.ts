@@ -36,13 +36,13 @@ export class OidcProviderService {
 	async getConfiguration(): Promise<{ publicUrl: string; issuer: string }> {
 		const row = await this.dataSource.getRepository(OidcConfig).findOneBy({ key: "public_origin" });
 		const publicUrl = row?.value || "";
-		return { publicUrl, issuer: publicUrl ? `${publicUrl}/api/oidc` : "" };
+		return { publicUrl, issuer: publicUrl ? `${publicUrl}/api/v1/oidc` : "" };
 	}
 
 	async setPublicUrl(value: string): Promise<{ publicUrl: string; issuer: string }> {
 		const publicUrl = this.validateOrigin(value);
 		await this.dataSource.getRepository(OidcConfig).upsert({ key: "public_origin", value: publicUrl }, ["key"]);
-		return { publicUrl, issuer: `${publicUrl}/api/oidc` };
+		return { publicUrl, issuer: `${publicUrl}/api/v1/oidc` };
 	}
 
 	async getProvider(): Promise<Provider> {
@@ -119,7 +119,7 @@ export class OidcProviderService {
 			rotateRefreshToken: true,
 			claims: { openid: ["sub"], profile: ["name", "preferred_username"], email: ["email", "email_verified"], roles: ["roles"], groups: ["groups"] },
 			scopes: ["openid", "profile", "email", "offline_access", "roles", "groups"],
-			interactions: { policy, url: (_ctx, interaction) => `/api/oidc/interaction/${interaction.uid}` },
+			interactions: { policy, url: (_ctx, interaction) => `/api/v1/oidc/interaction/${interaction.uid}` },
 			async findAccount(_ctx, id) {
 				const user = await dataSource.getRepository(User).findOneBy({ id });
 				if (!user || user.disabledAt) return undefined;

@@ -16,8 +16,8 @@ describe("additional update components", () => {
 		vi.stubGlobal(
 			"fetch",
 			vi.fn(async (url: string) => {
-				if (url.includes("/healthz") && url.includes("8094")) return Response.json({ version: "1.1.0" });
-				if (url.includes("/api/health/live")) return Response.json({ version: "v2.0.0" });
+				if (url.includes("/healthz") && url.includes("8094")) return Response.json({ data: { version: "1.1.0" } });
+				if (url.includes("/healthz") && url.includes("8098")) return Response.json({ data: { version: "v2.0.0" } });
 				if (url.includes("flixer-ai/releases/latest")) return Response.json({ tag_name: "v1.2.0" });
 				if (url.includes("flixer-logger/releases/latest")) return Response.json({ tag_name: "v2.1.0" });
 				return Response.json({});
@@ -30,7 +30,7 @@ describe("additional update components", () => {
 		expect(status.components).toEqual(expect.arrayContaining([expect.objectContaining({ id: "ai", installed: "1.1.0", latest: "1.2.0", updateAvailable: true }), expect.objectContaining({ id: "logger", installed: "v2.0.0", latest: "2.1.0", updateAvailable: true })]));
 		vi.stubEnv("DATABASE_URL", "postgres://test:test@localhost/test");
 		await service.apply();
-		const request = updater.call.mock.calls.find((call) => call[0] === "/v1/update");
+		const request = updater.call.mock.calls.find((call) => call[0] === "/api/v1/system/updates");
 		expect(request).toBeDefined();
 		expect(JSON.parse(request![1]!.body!)).toMatchObject({
 			targets: { ai: "1.2.0", logger: "2.1.0" },

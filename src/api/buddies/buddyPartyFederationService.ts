@@ -169,7 +169,7 @@ export class BuddyPartyFederationService {
 		if (!buddy) throw new NotFound("Buddy server is not connected.");
 		const res = await this.httpClient.postJson<{ party?: PartySnapshot; serverTime?: number; playbackAllowed?: boolean; lockedReason?: string | null; message?: string }>(
 			buddy.advertisedEndpoint,
-			`/api/federation/v1/parties/${encodeURIComponent(partyId)}/join`,
+			`/api/v1/federation/parties/${encodeURIComponent(partyId)}/join`,
 			{},
 			{ signed: true, actor: { userId: localUser.id, username: localUser.username, displayName: localUser.displayName } },
 		);
@@ -184,7 +184,7 @@ export class BuddyPartyFederationService {
 		if (!buddy) throw new NotFound("Buddy server is not connected.");
 		const res = await this.httpClient.getJson<{ party?: PartySnapshot; serverTime?: number; playbackAllowed?: boolean; lockedReason?: string | null; message?: string }>(
 			buddy.advertisedEndpoint,
-			`/api/federation/v1/parties/${encodeURIComponent(partyId)}/state`,
+			`/api/v1/federation/parties/${encodeURIComponent(partyId)}/state`,
 			{ signed: true, actor: { userId: localUser.id, username: localUser.username, displayName: localUser.displayName } },
 		);
 		if (res.status < 200 || res.status >= 300 || !res.data?.party) {
@@ -199,7 +199,7 @@ export class BuddyPartyFederationService {
 		await this.httpClient
 			.postJson(
 				buddy.advertisedEndpoint,
-				`/api/federation/v1/parties/${encodeURIComponent(partyId)}/leave`,
+				`/api/v1/federation/parties/${encodeURIComponent(partyId)}/leave`,
 				{},
 				{ signed: true, actor: { userId: localUser.id, username: localUser.username, displayName: localUser.displayName } },
 			)
@@ -212,7 +212,7 @@ export class BuddyPartyFederationService {
 		if (!buddy) throw new NotFound("Buddy server is not connected.");
 		const res = await this.httpClient.postJson<{ ok?: boolean; message?: string }>(
 			buddy.advertisedEndpoint,
-			`/api/federation/v1/parties/${encodeURIComponent(partyId)}/chat`,
+			`/api/v1/federation/parties/${encodeURIComponent(partyId)}/chat`,
 			{ text },
 			{ signed: true, actor: { userId: localUser.id, username: localUser.username, displayName: localUser.displayName } },
 		);

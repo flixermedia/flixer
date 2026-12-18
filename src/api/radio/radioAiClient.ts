@@ -50,7 +50,7 @@ export class RadioAiClient {
 		if (!aiUrl || !appSecret) {
 			throw new Error("flixer-ai URL or appSecret is not configured.");
 		}
-		const response = await fetch(new URL("/v1/radio/tts/voices", aiUrl), {
+		const response = await fetch(new URL("/api/v1/radio/tts/voices", aiUrl), {
 			headers: { "x-flixer-internal-token": appSecret },
 			signal: AbortSignal.timeout(AI_RADIO_TIMEOUT_MS),
 		});
@@ -58,8 +58,9 @@ export class RadioAiClient {
 			const detail = await response.text().catch(() => "");
 			throw new Error(`flixer-ai returned ${response.status}${detail ? `: ${detail.slice(0, 300)}` : ""}`);
 		}
-		const data = (await response.json()) as { voices?: AiTtsVoiceDto[] };
-		return data.voices ?? [];
+		const raw = (await response.json()) as { data?: { items?: AiTtsVoiceDto[]; voices?: AiTtsVoiceDto[] } };
+		const payload = raw.data ?? (raw as unknown as { items?: AiTtsVoiceDto[]; voices?: AiTtsVoiceDto[] });
+		return payload.items ?? payload.voices ?? [];
 	}
 
 	async synthesizeTts(text: string, voiceId: string, allowDownloads = true): Promise<Buffer> {
@@ -68,7 +69,7 @@ export class RadioAiClient {
 		if (!aiUrl || !appSecret) {
 			throw new Error("flixer-ai URL or appSecret is not configured.");
 		}
-		const response = await fetch(new URL("/v1/radio/tts/synthesize", aiUrl), {
+		const response = await fetch(new URL("/api/v1/radio/tts/synthesize", aiUrl), {
 			method: "POST",
 			headers: {
 				"content-type": "application/json",
@@ -96,7 +97,7 @@ export class RadioAiClient {
 		options?: { avoidRepeatArtist?: boolean; targetGenre?: string | null },
 	): Promise<{ items: RadioScoredTrackDto[]; modelUsed: string } | null> {
 		try {
-			const res = await this.post<{ items: RadioScoredTrackDto[]; model_used: string }>("/v1/radio/next-tracks", {
+			const res = await this.post<{ items: RadioScoredTrackDto[]; modelUsed?: string; model_used?: string }>("/api/v1/radio/next-tracks", {
 				current_track: currentTrack,
 				recent_tracks: recentTracks,
 				candidates,
@@ -104,7 +105,7 @@ export class RadioAiClient {
 				avoid_repeat_artist: options?.avoidRepeatArtist ?? true,
 				target_genre: options?.targetGenre ?? null,
 			});
-			return { items: res.items ?? [], modelUsed: res.model_used ?? "unknown" };
+			return { items: res.items ?? [], modelUsed: res.modelUsed ?? res.model_used ?? "unknown" };
 		} catch (error) {
 			$log.warn("flixer-ai radio next-tracks failed, using local fallback: %s", error instanceof Error ? error.message : String(error));
 			return null;
@@ -127,7 +128,7 @@ export class RadioAiClient {
 		includeCloser: boolean;
 	}): Promise<RadioDjScriptResult | null> {
 		try {
-			return await this.post<RadioDjScriptResult>("/v1/radio/dj-script", {
+			return await this.post<RadioDjScriptResult>("/api/v1/radio/dj-script", {
 				station_name: params.stationName,
 				previous_track: params.previousTrack,
 				next_track: params.nextTrack,
@@ -168,6 +169,7 @@ export class RadioAiClient {
 			const detail = await response.text().catch(() => "");
 			throw new Error(`flixer-ai returned ${response.status}${detail ? `: ${detail.slice(0, 300)}` : ""}`);
 		}
-		return (await response.json()) as T;
+		const raw = (await response.json()) as { data?: T };
+		return (raw && typeof raw === "object" && "data" in raw ? raw.data : raw) as T;
 	}
 }

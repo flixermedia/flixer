@@ -13,6 +13,7 @@ import { Setting } from "../entities/setting.entity.js";
 import { User } from "../entities/user.entity.js";
 import { UserPreference } from "../entities/userPreference.entity.js";
 import { DefaultDataSource } from "../datasources/defaultDataSource.datasource.js";
+import { runWithoutRls } from "../datasources/rlsContext.js";
 import { NotificationService } from "../api/notifications/notificationService.js";
 
 export const MAX_MESSAGE_LENGTH = 2000;
@@ -118,7 +119,7 @@ export function cleanName(text: unknown): string {
 }
 
 const avatarUrl = (file: string | null) => (file ? `/auth/avatars/${file}` : null);
-const normalizeRemoteAvatarUrl = (url: string | null | undefined) => (url?.startsWith("/api/social/federation/") ? url.slice(4) : (url ?? null));
+const normalizeRemoteAvatarUrl = (url: string | null | undefined) => (url?.startsWith("/api/v1/social/federation/") ? url.slice(7) : (url ?? null));
 
 interface PersonRow {
 	id: string;
@@ -170,7 +171,7 @@ const messageOf = (row: MessageRow): ChatMessage => ({
 });
 
 /** Direct messages and group chats between the people on this server. */
-export type ChatEvent = { type: "message"; conversationId: string; message: ChatMessage } | { type: "changed"; conversationId: string } | { type: "deleted"; conversationId: string };
+export type ChatEvent = { type: "message"; conversationId: string; message: ChatMessage } | { type: "changed"; conversationId: string } | { type: "deleted"; conversationId: string } | { type: "key-packages-low"; deviceId: string; remaining: number };
 
 @Injectable()
 export class ChatService {
@@ -481,7 +482,7 @@ export class ChatService {
 		available: false;
 	}> {
 		await this.assertMember(userId, conversationId);
-		return this.dataSource.transaction(async (manager) => {
+		const claimed = await this.dataSource.transaction(async (manager) => {
 			const candidate = await manager.getRepository(ChatMlsKeyPackage).createQueryBuilder("keyPackage").innerJoin(ChatMlsDevice, "device", "device.id = keyPackage.deviceId").innerJoin(ChatMemberEntity, "member", "member.userId = device.userId").select("device.userId", "user_id").addSelect("device.id", "device_id").addSelect("keyPackage.id", "key_package_id").addSelect("keyPackage.keyPackage", "key_package").where("keyPackage.id = :keyPackageId AND keyPackage.usedAt IS NULL", { keyPackageId }).andWhere("device.status = 'active'").andWhere("member.conversationId = :conversationId", { conversationId }).getRawOne<{ user_id: string; device_id: string; key_package_id: string; key_package: string }>();
 			if (!candidate) throw new Conflict("That MLS key package was already used or is no longer available.");
 			// RAW SQL: correlated membership and active-device EXISTS predicates keep the one-time claim atomic.
@@ -492,8 +493,14 @@ export class ChatService {
 				.where('"id" = :keyPackageId AND "device_id" = :deviceId AND "used_at" IS NULL AND EXISTS (SELECT 1 FROM "chat_mls_devices" d WHERE d."id" = "chat_mls_key_packages"."device_id" AND d."status" = \'active\' AND EXISTS (SELECT 1 FROM "chat_members" m WHERE m."user_id" = d."user_id" AND m."conversation_id" = :conversationId))', { keyPackageId, deviceId: candidate.device_id, conversationId })
 				.execute();
 			if (!result.affected) throw new Conflict("That MLS key package was already used or is no longer available.");
-			return { userId: candidate.user_id, deviceId: candidate.device_id, keyPackageId: candidate.key_package_id, keyPackage: candidate.key_package, available: false };
+			const kpRepo = manager.getRepository(ChatMlsKeyPackage) as { count?: (opts: unknown) => Promise<number> };
+			const remaining = typeof kpRepo?.count === "function" ? await kpRepo.count({ where: { deviceId: candidate.device_id, usedAt: IsNull() } }) : null;
+			return { userId: candidate.user_id, deviceId: candidate.device_id, keyPackageId: candidate.key_package_id, keyPackage: candidate.key_package, available: false as const, remaining };
 		});
+		if (claimed.remaining !== null && claimed.remaining < 10) {
+			this.publish([claimed.userId], { type: "key-packages-low", deviceId: claimed.deviceId, remaining: claimed.remaining });
+		}
+		return { userId: claimed.userId, deviceId: claimed.deviceId, keyPackageId: claimed.keyPackageId, keyPackage: claimed.keyPackage, available: false };
 	}
 
 	async storeMlsWelcome(userId: string, conversationId: string, messageId: string, recipients: Array<{ deviceId: string; keyPackageId: string }>, welcome: unknown, ratchetTree: unknown): Promise<void> {
@@ -980,7 +987,9 @@ export class ChatService {
 	}
 
 	async encryptionStatus(): Promise<{ enabled: boolean; supported: boolean; allowUserDowngrade: boolean }> {
-		const settings = await this.dataSource.getRepository(Setting).findBy({ key: In(["chat_e2ee_enabled", "chat_user_downgrade_enabled"]) });
+		const settings = await runWithoutRls(() =>
+			this.dataSource.getRepository(Setting).findBy({ key: In(["chat_e2ee_enabled", "chat_user_downgrade_enabled"]) }),
+		);
 		const enabled = settings.find((setting) => setting.key === "chat_e2ee_enabled")?.value;
 		const allowUserDowngrade = settings.find((setting) => setting.key === "chat_user_downgrade_enabled")?.value;
 		if (typeof enabled !== "boolean" || typeof allowUserDowngrade !== "boolean") {

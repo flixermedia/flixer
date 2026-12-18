@@ -5,6 +5,7 @@ import type { ExternalMetadataService } from "../requests/externalMetadataServic
 import type { TrailerCacheService } from "./trailerCacheService.js";
 import type { PlaybackService } from "../playback/playbackService.js";
 import type { AuthService } from "../auth/authService.js";
+import { MediaItem } from "../../entities/mediaItem.entity.js";
 import { Setting } from "../../entities/setting.entity.js";
 import { MediaTrailerService } from "./mediaTrailerService.js";
 
@@ -12,11 +13,18 @@ describe("MediaTrailerService", () => {
 	function setup(item: unknown, visible = true, enabled = false) {
 
 		const findOneBy = vi.fn().mockResolvedValue(item);
-		const dataSource = { getRepository: (type: unknown) => (type === Setting ? { findOneBy: vi.fn().mockResolvedValue({ value: enabled }) } : { findOneBy }) } as unknown as DataSource;
+		const dataSource = {
+			getRepository: (type: unknown) =>
+				type === Setting
+					? { findOneBy: vi.fn().mockResolvedValue({ value: enabled }) }
+					: type === MediaItem
+						? { findOneBy }
+						: { findOneBy: vi.fn().mockResolvedValue(null) },
+		} as unknown as DataSource;
 		const access = { resolve: vi.fn().mockResolvedValue({ userId: "user" }), isVisible: vi.fn().mockResolvedValue(visible) } as unknown as MediaAccessService;
 		const metadata = { trailer: vi.fn().mockResolvedValue({ key: "abcdefghijk", name: "Official trailer" }) } as unknown as ExternalMetadataService;
 		const cache = { find: vi.fn().mockResolvedValue(null), download: vi.fn().mockResolvedValue(undefined), remove: vi.fn().mockResolvedValue(undefined), remoteUrl: vi.fn().mockResolvedValue("https://x.googlevideo.com/video"), queue: vi.fn() } as unknown as TrailerCacheService;
-		const playback = { issueTrailer: vi.fn().mockResolvedValue({ mediaSource: { streamUrl: "/streamer/stream/token" } }), issueRemoteTrailer: vi.fn().mockReturnValue("/streamer/trailer/token") } as unknown as PlaybackService;
+		const playback = { issueTrailer: vi.fn().mockResolvedValue({ mediaSource: { streamUrl: "/streamer/api/v1/streams/token" } }), issueRemoteTrailer: vi.fn().mockReturnValue("/streamer/trailer/token") } as unknown as PlaybackService;
 		const auth = { requireAdmin: vi.fn().mockResolvedValue({}) } as unknown as AuthService;
 		return { service: new MediaTrailerService(dataSource, access, metadata, cache, playback, auth), access, metadata, cache, playback, auth };
 
@@ -51,7 +59,7 @@ describe("MediaTrailerService", () => {
 		const item = { id: "item", type: "movie", title: "Movie", providerIds: { tmdb: "42" } };
 		const { service, cache, metadata, playback } = setup(item, true, true);
 		vi.mocked(cache.find).mockResolvedValue("item-42.mp4");
-		await expect(service.trailer("item")).resolves.toEqual({ key: null, name: "Movie", streamUrl: "/streamer/stream/token" });
+		await expect(service.trailer("item")).resolves.toEqual({ key: null, name: "Movie", streamUrl: "/streamer/api/v1/streams/token" });
 		expect(playback.issueTrailer).toHaveBeenCalledWith("user", item, "item-42.mp4");
 		expect(metadata.trailer).not.toHaveBeenCalled();
 	});
@@ -64,7 +72,7 @@ describe("MediaTrailerService", () => {
 		expect(disabled.cache.queue).not.toHaveBeenCalled();
 		const enabled = setup(item, true, true);
 		await enabled.service.trailer("item");
-		expect(enabled.cache.queue).toHaveBeenCalledWith("item", "42", "abcdefghijk");
+		expect(enabled.cache.queue).toHaveBeenCalledWith("item", "42", "abcdefghijk", undefined, undefined);
 		expect(enabled.playback.issueRemoteTrailer).toHaveBeenCalledWith("user", item, "https://x.googlevideo.com/video");
 	});
 
@@ -81,8 +89,8 @@ describe("MediaTrailerService", () => {
 		const { service, metadata, cache } = setup({ id: "item", type: "series", providerIds: { tmdb: "42" } });
 		await service.cacheTrailer("item");
 		expect(metadata.trailer).toHaveBeenCalledWith("tv", "42");
-		expect(cache.download).toHaveBeenCalledWith("item", "42", "abcdefghijk");
+		expect(cache.download).toHaveBeenCalledWith("item", "42", "abcdefghijk", undefined, undefined);
 		await service.removeTrailer("item");
-		expect(cache.remove).toHaveBeenCalledWith("item", "42");
+		expect(cache.remove).toHaveBeenCalledWith("item", "42", undefined, undefined);
 	});
 });

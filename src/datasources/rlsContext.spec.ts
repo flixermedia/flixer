@@ -1,47 +1,37 @@
 import { describe, expect, it, vi } from "vitest";
 import type { DataSource, EntityManager } from "typeorm";
-import { Favorite } from "../entities/favorite.entity.js";
-import { rlsManager, rlsRepo, runInRlsScope, runWithRlsTransaction } from "./rlsContext.js";
+import { runInRlsScope, runWithoutRls, wrapRlsDataSource } from "./rlsContext.js";
 
-describe("rlsContext", () => {
-	it("falls back to dataSource.manager when outside an RLS scope", () => {
-		const fallbackRepo = { marker: "fallback" };
-		const fallbackManager = { getRepository: vi.fn().mockReturnValue(fallbackRepo) } as unknown as EntityManager;
-		const dataSource = { manager: fallbackManager } as unknown as DataSource;
-
-		expect(rlsManager(dataSource)).toBe(fallbackManager);
-		expect(rlsRepo(dataSource, Favorite)).toBe(fallbackRepo);
-	});
-
-	it("returns the scoped EntityManager inside runInRlsScope", () => {
-		const scopedRepo = { marker: "scoped" };
-		const scopedManager = { getRepository: vi.fn().mockReturnValue(scopedRepo) } as unknown as EntityManager;
-		const fallbackManager = { getRepository: vi.fn() } as unknown as EntityManager;
-		const dataSource = { manager: fallbackManager } as unknown as DataSource;
-
-		const result = runInRlsScope(scopedManager, () => rlsRepo(dataSource, Favorite));
-		expect(result).toBe(scopedRepo);
-		expect(fallbackManager.getRepository).not.toHaveBeenCalled();
-	});
-
-	it("sets flixer_app role and session GUCs inside runWithRlsTransaction", async () => {
-		const query = vi.fn().mockResolvedValue([]);
-		const scopedRepo = { marker: "tx" };
-		const txManager = {
-			queryRunner: { query },
-			getRepository: vi.fn().mockReturnValue(scopedRepo),
-		} as unknown as EntityManager;
-		const dataSource = {
-			manager: {} as EntityManager,
-			transaction: vi.fn(async (cb: (m: EntityManager) => Promise<unknown>) => cb(txManager)),
+describe("wrapRlsDataSource and runWithoutRls", () => {
+	it("delegates repository, query, and transaction calls to the active RLS EntityManager", async () => {
+		const rawRepo = { kind: "raw" };
+		const rlsRepoObj = { kind: "rls" };
+		const rawDs = {
+			manager: { kind: "raw-manager" },
+			getRepository: vi.fn(() => rawRepo),
+			query: vi.fn(async () => ["raw"]),
 		} as unknown as DataSource;
+		const rlsMgr = {
+			kind: "rls-manager",
+			getRepository: vi.fn(() => rlsRepoObj),
+			query: vi.fn(async () => ["rls"]),
+		} as unknown as EntityManager;
 
-		const got = await runWithRlsTransaction(dataSource, { userId: "user-123", role: "user" }, async () => {
-			return rlsRepo(dataSource, Favorite);
+		const wrapped = wrapRlsDataSource(rawDs);
+		expect(wrapped.getRepository("User" as never)).toBe(rawRepo);
+
+		await runInRlsScope(rlsMgr, async () => {
+			expect(wrapped.getRepository("User" as never)).toBe(rlsRepoObj);
+			expect(await wrapped.query("SELECT 1")).toEqual(["rls"]);
+			expect(wrapped.manager).toBe(rlsMgr);
+
+			await runWithoutRls(async () => {
+				expect(wrapped.getRepository("User" as never)).toBe(rawRepo);
+				expect(await wrapped.query("SELECT 1")).toEqual(["raw"]);
+				expect(wrapped.manager).toBe(rawDs.manager);
+			});
+
+			expect(wrapped.getRepository("User" as never)).toBe(rlsRepoObj);
 		});
-
-		expect(got).toBe(scopedRepo);
-		expect(query).toHaveBeenNthCalledWith(1, "SET LOCAL ROLE flixer_app");
-		expect(query).toHaveBeenNthCalledWith(2, "SELECT set_config('app.user_id', $1, true), set_config('app.user_role', $2, true)", ["user-123", "user"]);
 	});
 });

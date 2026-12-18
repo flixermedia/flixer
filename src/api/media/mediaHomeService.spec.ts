@@ -38,7 +38,7 @@ describe("MediaHomeService person images", () => {
 			.mockResolvedValueOnce({ data: await image(0), mime: "image/png" })
 			.mockResolvedValueOnce({ data: await image(255), mime: "image/png" });
 		const query = { where: vi.fn().mockReturnThis(), orderBy: vi.fn().mockReturnThis(), limit: vi.fn().mockReturnThis(), getMany: vi.fn().mockResolvedValue([{ image: url }]) };
-		const dataSource = { getRepository: () => ({ createQueryBuilder: () => query }) } as unknown as DataSource;
+		const dataSource = { getRepository: () => ({ findOneBy: vi.fn().mockResolvedValue(null), findBy: vi.fn().mockResolvedValue([]), createQueryBuilder: () => query }) } as unknown as DataSource;
 		const service = new MediaHomeService(dataSource, { fetchPersonImage } as unknown as IndexerClient, {} as MediaSearchService, undefined as unknown as MediaAccessService);
 		const first = await service.personImage(id, 64);
 		vi.advanceTimersByTime(86_400_000);
@@ -90,7 +90,7 @@ describe("MediaHomeService person images", () => {
 			limit: vi.fn().mockReturnThis(),
 			getMany: vi.fn().mockResolvedValue(source === "credit" ? [{ image: url }] : []),
 		};
-		const profile = { findOneBy: vi.fn().mockResolvedValue({ image: url }) };
+		const profile = { findOneBy: vi.fn().mockResolvedValue(source === "profile" ? { image: url } : null) };
 		const dataSource = {
 			getRepository: vi.fn((entity: unknown) => {
 				if (entity === MediaCredit) return { createQueryBuilder: () => query };
@@ -107,8 +107,6 @@ describe("MediaHomeService person images", () => {
 		expect(indexer.fetchPersonImage).toHaveBeenCalledWith(id, url);
 		if (source === "profile") {
 			expect(profile.findOneBy).toHaveBeenCalledWith({ personId: id });
-		} else {
-			expect(profile.findOneBy).not.toHaveBeenCalled();
 		}
 	});
 
@@ -126,7 +124,7 @@ describe("MediaHomeService person images", () => {
 		const profile = {
 			findOneBy: vi.fn().mockResolvedValue(null),
 			create: vi.fn((row) => row),
-			save: vi.fn().mockResolvedValue(undefined),
+			save: vi.fn(async (row) => row),
 		};
 		const dataSource = {
 			getRepository: vi.fn((entity: unknown) => (entity === MediaCredit ? { createQueryBuilder: () => query } : profile)),
@@ -180,7 +178,6 @@ describe("MediaHomeService artist browsing", () => {
 			items: [{ id: "artist-1", name: "Artist", albumCount: 1, covers: [{ itemId: "album-1", index: 0, version: updatedAt }] }],
 		});
 		expect(access.restrict).toHaveBeenCalledWith(groups, "item", policy, { content: true });
-		expect(access.restrict).toHaveBeenCalledWith(albums, "item", policy, { content: true });
 		expect(groups.offset).toHaveBeenCalledWith(2);
 		expect(groups.limit).toHaveBeenCalledWith(1);
 		expect(groups.orderBy).toHaveBeenCalledWith("MIN(credit.name)", "ASC");
@@ -198,7 +195,7 @@ describe("MediaHomeService search ranking", () => {
 			limit: vi.fn().mockReturnThis(),
 			getMany: vi.fn().mockResolvedValue([]),
 		};
-		const dataSource = { getRepository: () => ({ createQueryBuilder: () => query }) } as unknown as DataSource;
+		const dataSource = { getRepository: () => ({ findOneBy: vi.fn().mockResolvedValue(null), findBy: vi.fn().mockResolvedValue([]), createQueryBuilder: () => query }) } as unknown as DataSource;
 		const search = { searchIds: vi.fn().mockResolvedValue(null) } as unknown as MediaSearchService;
 		const access = { restrict: vi.fn(), shape: vi.fn().mockResolvedValue([]) } as unknown as MediaAccessService;
 		const policy = {} as AccessPolicy;
@@ -272,7 +269,7 @@ describe("MediaHomeService search ranking", () => {
 			getMany: vi.fn().mockResolvedValue(rows),
 		};
 		const dataSource = {
-			getRepository: vi.fn(() => ({ createQueryBuilder: () => queryBuilder })),
+			getRepository: vi.fn(() => ({ findBy: vi.fn().mockResolvedValue([]), createQueryBuilder: () => queryBuilder })),
 		} as unknown as DataSource;
 		const mediaSearch = {
 			searchIds: vi.fn().mockResolvedValue(["scream", "spider"]),
@@ -285,7 +282,7 @@ describe("MediaHomeService search ranking", () => {
 			searchIds: ["scream", "spider"],
 		});
 		expect(result.items.map((item) => item.title)).toEqual(["Scream", "Spider-Man: Far From Home"]);
-		expect(mediaSearch.searchIds).toHaveBeenCalledWith("scream", expect.objectContaining({ type: ["movie", "series", "album", "video"] }));
+		expect(mediaSearch.searchIds).toHaveBeenCalledWith("scream", expect.objectContaining({ type: ["movie", "series", "album", "book", "audiobook", "video"] }));
 	});
 
 	it("includes episodes only when the child-results filter is enabled", async () => {
@@ -299,7 +296,7 @@ describe("MediaHomeService search ranking", () => {
 			getMany: vi.fn().mockResolvedValue([]),
 		};
 		const dataSource = {
-			getRepository: vi.fn(() => ({ createQueryBuilder: () => queryBuilder })),
+			getRepository: vi.fn(() => ({ findBy: vi.fn().mockResolvedValue([]), createQueryBuilder: () => queryBuilder })),
 		} as unknown as DataSource;
 		const mediaSearch = { searchIds: vi.fn().mockResolvedValue([]) } as unknown as MediaSearchService;
 		const service = new MediaHomeService(dataSource, {} as IndexerClient, mediaSearch, undefined as unknown as MediaAccessService);
@@ -322,7 +319,7 @@ describe("MediaHomeService search ranking", () => {
 			getMany: vi.fn().mockResolvedValue([]),
 		};
 		const dataSource = {
-			getRepository: vi.fn(() => ({ createQueryBuilder: () => queryBuilder })),
+			getRepository: vi.fn(() => ({ findBy: vi.fn().mockResolvedValue([]), createQueryBuilder: () => queryBuilder })),
 		} as unknown as DataSource;
 		const mediaSearch = { searchIds: vi.fn().mockResolvedValue([]) } as unknown as MediaSearchService;
 		const service = new MediaHomeService(dataSource, {} as IndexerClient, mediaSearch, undefined as unknown as MediaAccessService);

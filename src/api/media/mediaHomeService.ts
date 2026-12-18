@@ -956,7 +956,6 @@ export class MediaHomeService {
 			backdropBlurhash: imageBlurhash(item.images, ["backdrop", "thumb"]),
 			logo: imageIndex(item.images, ["logo"]),
 			...(item.type === "track" ? { lyricsStatus: lyricsStatusById.get(item.id) ?? "none" } : {}),
-			...(item.type === "book" ? { audiobookId } : {}),
 			updatedAt: item.updatedAt,
 		}));
 		const shapedLocal = policy ? await this.access.shape(policy, cards) : cards;

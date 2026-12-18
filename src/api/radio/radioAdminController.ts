@@ -66,7 +66,7 @@ export class RadioAdminController {
 		return {
 			stations: stations.map((s) => ({
 				...s,
-				posterUrl: `/api/radio/stations/${encodeURIComponent(s.id)}/poster?v=${s.updatedAt.getTime()}`,
+				posterUrl: `/api/v1/radio/stations/${encodeURIComponent(s.id)}/poster?v=${s.updatedAt.getTime()}`,
 				nowPlaying: this.broadcast.getNowPlaying(s.id, s.name, s.description),
 			})),
 		};
@@ -104,7 +104,7 @@ export class RadioAdminController {
 		await this.broadcast.syncPermanentStations();
 		return {
 			...created,
-			posterUrl: `/api/radio/stations/${encodeURIComponent(created.id)}/poster?v=${created.updatedAt.getTime()}`,
+			posterUrl: `/api/v1/radio/stations/${encodeURIComponent(created.id)}/poster?v=${created.updatedAt.getTime()}`,
 			nowPlaying: this.broadcast.getNowPlaying(created.id, created.name, created.description),
 		};
 	}
@@ -144,7 +144,7 @@ export class RadioAdminController {
 		await this.broadcast.syncPermanentStations();
 		return {
 			...saved,
-			posterUrl: `/api/radio/stations/${encodeURIComponent(saved.id)}/poster?v=${saved.updatedAt.getTime()}`,
+			posterUrl: `/api/v1/radio/stations/${encodeURIComponent(saved.id)}/poster?v=${saved.updatedAt.getTime()}`,
 			nowPlaying: this.broadcast.getNowPlaying(saved.id, saved.name, saved.description),
 		};
 	}
@@ -178,7 +178,7 @@ export class RadioAdminController {
 			await this.posters.deleteCustomPoster(station.posterPath);
 			station.posterPath = null;
 			const saved = await repo.save(station);
-			return { posterUrl: `/api/radio/stations/${encodeURIComponent(saved.id)}/poster?v=${saved.updatedAt.getTime()}` };
+			return { posterUrl: `/api/v1/radio/stations/${encodeURIComponent(saved.id)}/poster?v=${saved.updatedAt.getTime()}` };
 		}
 
 		const match = /^data:image\/(png|jpe?g|webp|svg\+xml);base64,(.+)$/i.exec(body?.dataUrl ?? "");
@@ -190,7 +190,7 @@ export class RadioAdminController {
 		await this.posters.deleteCustomPoster(station.posterPath);
 		station.posterPath = await this.posters.saveCustomPoster(station.id, buf, ext);
 		const saved = await repo.save(station);
-		return { posterUrl: `/api/radio/stations/${encodeURIComponent(saved.id)}/poster?v=${saved.updatedAt.getTime()}` };
+		return { posterUrl: `/api/v1/radio/stations/${encodeURIComponent(saved.id)}/poster?v=${saved.updatedAt.getTime()}` };
 	}
 
 	@Get("/stations/:id/connect-info")
@@ -468,7 +468,7 @@ export class RadioAdminController {
 				bpm,
 				musicalKey,
 				coverUrl: hasAnyImages
-					? `/api/radio/tracks/${encodeURIComponent(row.id)}/cover?token=${encodeURIComponent(streamToken)}`
+					? `/api/v1/radio/tracks/${encodeURIComponent(row.id)}/cover?token=${encodeURIComponent(streamToken)}`
 					: null,
 			});
 		}

@@ -7,13 +7,13 @@ const CACHE_TTL_MS = 1000;
 let cachedEnabled: boolean | null = null;
 let cacheExpiresAt = 0;
 
-const EXEMPT_PREFIXES = ["/api/auth/", "/api/admin/", "/api/settings", "/api/setup/status", "/api/sentry/config/web", "/api/oidc/"];
+const EXEMPT_PREFIXES = ["/api/v1/auth/", "/api/v1/admin/", "/api/v1/settings", "/api/v1/setup/status", "/api/v1/sentry/config/web", "/api/v1/oidc/"];
 
 /** Returns true when a request path must stay accessible during manual maintenance mode. */
 export function isMaintenanceExemptPath(rawUrl: string): boolean {
 
 	const path = rawUrl.split("?")[0] || "";
-	if (!path.startsWith("/api/")) return true;
+	if (!path.startsWith("/api/v1/")) return true;
 	return EXEMPT_PREFIXES.some((prefix) => path === prefix || path.startsWith(prefix));
 
 }

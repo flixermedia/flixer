@@ -2,6 +2,7 @@ import { BadRequest } from "@tsed/exceptions";
 import { Inject, Injectable } from "@tsed/di";
 import { DataSource } from "typeorm";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
+import { runWithoutRls } from "../../datasources/rlsContext.js";
 import { Setting } from "../../entities/setting.entity.js";
 import { PluginInstallation } from "../../entities/pluginInstallation.entity.js";
 import { SECRET_MASK } from "../settings/secretMask.js";
@@ -139,7 +140,7 @@ export class IndexerSettingsService {
 
 	/** What flixer-indexer fetches from /api/indexer/settings. */
 	async forIndexer(): Promise<IndexerSettings> {
-		const rows = await this.dataSource.getRepository(Setting).find();
+		const rows = await runWithoutRls(() => this.dataSource.getRepository(Setting).find());
 		const value = (key: string) => rows.find((row) => row.key === key)?.value;
 
 		const providers: Record<string, IndexerProviderSetting> = {};

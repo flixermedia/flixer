@@ -262,7 +262,7 @@ export class UpdateService {
 		if (!databaseUrl) {
 			throw new BadRequest("DATABASE_URL is not configured, so the database cannot be backed up.");
 		}
-		const response = await this.updater.call("/v1/update", {
+		const response = await this.updater.call("/api/v1/system/updates", {
 			method: "POST",
 			body: JSON.stringify({
 				channel: status.channel,
@@ -274,14 +274,14 @@ export class UpdateService {
 				databaseUrl,
 			}),
 		});
-		const body = (await response.json().catch(() => ({}))) as UpdateRun & { error?: string };
+		const body = (await response.json().catch(() => ({}))) as { data?: UpdateRun; error?: { code?: string; message?: string } };
 		if (response.status === 409) {
 			throw new Conflict("An update is already in progress.");
 		}
 		if (!response.ok) {
-			throw new BadRequest(body.error ?? `The updater answered ${response.status}.`);
+			throw new BadRequest(body.error?.message ?? `The updater answered ${response.status}.`);
 		}
-		return body;
+		return body.data as UpdateRun;
 	}
 
 	/** The latest run as the updater reports it, or null when the updater is not configured or not reachable. */
@@ -290,11 +290,12 @@ export class UpdateService {
 			return null;
 		}
 		try {
-			const response = await this.updater.call("/v1/status");
+			const response = await this.updater.call("/api/v1/system/status");
 			if (!response.ok) {
 				return null;
 			}
-			const body = (await response.json()) as { version?: string; mode?: string; state?: { run?: (UpdateRun & { kind?: string }) | null } };
+			const raw = (await response.json()) as { data?: { version?: string; mode?: string; state?: { run?: (UpdateRun & { kind?: string }) | null } } };
+			const body = raw.data ?? {};
 			const run = body.state?.run ?? null;
 			const mode = body.mode === "development" ? "development" : body.mode === "systemd" ? "systemd" : "compose";
 			return { version: body.version, run: run && (run.kind === undefined || run.kind === "update") ? run : null, mode };
@@ -347,15 +348,16 @@ export class UpdateService {
 		const read = async (url: string): Promise<string | undefined> => {
 			try {
 				const response = await fetch(url, { signal: AbortSignal.timeout(3_000) });
-				const body = (await response.json()) as { version?: unknown };
-				return response.ok && typeof body.version === "string" ? body.version : undefined;
+				const payload = (await response.json()) as { version?: unknown; data?: { version?: unknown } };
+				const version = payload.data?.version ?? payload.version;
+				return response.ok && typeof version === "string" ? version : undefined;
 			} catch {
 				return undefined;
 			}
 		};
 		const aiUrl = config.get("aiUrl")?.replace(/\/+$/, "");
 		const loggerUrl = (process.env.FLIXER_LOGGER_LOCAL_ENDPOINT?.trim() || (process.env.FLIXER_LOGGER_LOCAL_OWNER_FILE?.trim() ? "http://127.0.0.1:8098" : "")).replace(/\/+$/, "");
-		const [web, streamer, indexer, ai, loggerVersion] = await Promise.all([read(`${webUrl}/version.json`), config.get("streamerInternalUrl") ? read(`${config.get("streamerInternalUrl")!.replace(/\/+$/, "")}/streamer/healthz`) : Promise.resolve(undefined), read(`${config.get("indexerUrl")}/health`), aiUrl ? read(`${aiUrl}/healthz`) : Promise.resolve(undefined), loggerUrl ? read(`${loggerUrl}/api/health/live`) : Promise.resolve(undefined)]);
+		const [web, streamer, indexer, ai, loggerVersion] = await Promise.all([read(`${webUrl}/version.json`), config.get("streamerInternalUrl") ? read(`${config.get("streamerInternalUrl")!.replace(/\/+$/, "")}/healthz`) : Promise.resolve(undefined), read(`${config.get("indexerUrl")}/healthz`), aiUrl ? read(`${aiUrl}/healthz`) : Promise.resolve(undefined), loggerUrl ? read(`${loggerUrl}/healthz`) : Promise.resolve(undefined)]);
 		return { flixer: runtimeVersion(), ...(web ? { web } : {}), ...(streamer ? { streamer } : {}), ...(indexer ? { indexer } : {}), ...(ai ? { ai } : {}), ...(loggerVersion ? { logger: loggerVersion } : {}), ...(updaterVersion ? { updater: updaterVersion } : {}) };
 	}
 

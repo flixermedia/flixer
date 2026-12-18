@@ -222,10 +222,10 @@ port_for() {
 
 health_url_for() {
   case "$1" in
-    logger) echo "http://127.0.0.1:8098/api/health/ready" ;;
-    api) echo "http://127.0.0.1:8083/api/setup/status" ;;
-    updater) echo "http://127.0.0.1:8093/health" ;;
-    ai) echo "http://127.0.0.1:8094/health" ;;
+    logger) echo "http://127.0.0.1:8098/healthz" ;;
+    api) echo "http://127.0.0.1:8083/healthz" ;;
+    updater) echo "http://127.0.0.1:8093/healthz" ;;
+    ai) echo "http://127.0.0.1:8094/healthz" ;;
     web) echo "http://127.0.0.1:5175/" ;;
     *) echo "" ;;
   esac

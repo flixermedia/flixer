@@ -6,6 +6,7 @@ import { WebSocket, WebSocketServer, type RawData } from "ws";
 import { appConfig } from "../../config/store/appConfig.js";
 import { CLOSE_UNAUTHORIZED, closeCodeFor } from "../../utils/socketCloseCodes.js";
 import { AuthService } from "../auth/authService.js";
+import { WsTunnelServer } from "../../ws/wsTunnelServer.js";
 
 export const AI_GPU_WS_PATH = "/api/admin/ai/gpu/live";
 
@@ -35,19 +36,34 @@ export class AiGpuSocketServer {
 	constructor(
 		private readonly authService: AuthService,
 		@Inject(PlatformApplication) private readonly platformApp: PlatformApplication<{ server?: Server }>,
+		@Inject(WsTunnelServer) private readonly wsTunnel?: WsTunnelServer,
 	) {}
 
 	$onReady(): void {
-		const server = this.platformApp.getApp().server;
-		if (!server) {
-			logger().warn("AI GPU live updates are unavailable: the HTTP server could not be located.");
-			return;
-		}
-		server.on("upgrade", this.onUpgrade);
-		this.heartbeat = setInterval(() => this.pingClients(), HEARTBEAT_INTERVAL_MS);
-		this.heartbeat.unref();
-		this.server = server;
-		logger().info(`AI GPU live updates are available on ${AI_GPU_WS_PATH}.`);
+		this.wsTunnel?.registerChannel("ai:gpu", (_channel, identity, send) => {
+			if (!identity.isAdmin) throw new Error("Admin access required");
+			const aiUrl = appConfig().get("aiUrl") || "http://ai:8094";
+			const secret = appConfig().get("appSecret");
+			if (!secret || Buffer.byteLength(secret) < 32) {
+				send({ type: "status", status: "failed", progress: 0, error: "AI service authentication is not configured." });
+				return { unsubscribe: () => undefined };
+			}
+			const wsUrl = new URL("/api/v1/admin/gpu/ws", `${aiUrl.replace(/\/+$/, "")}/`);
+			wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
+			const upstream = new WebSocket(wsUrl.toString(), { headers: { "x-flixer-internal-token": secret } });
+			upstream.on("message", (data) => {
+				try {
+					const payload = JSON.parse(String(data)) as Record<string, unknown>;
+					send({ type: typeof payload.type === "string" ? payload.type : "status", ...payload });
+				} catch {
+					// Ignore malformed upstream frames.
+				}
+			});
+			upstream.on("error", () => {
+				send({ type: "status", status: "failed", progress: 0, error: "Lost connection to AI service." });
+			});
+			return { unsubscribe: () => upstream.close() };
+		});
 	}
 
 	$onDestroy(): void {
@@ -124,7 +140,7 @@ export class AiGpuSocketServer {
 			this.send(ws, { type: "status", status: "failed", progress: 0, error: "AI service authentication is not configured." });
 			return;
 		}
-		const wsUrl = new URL("/v1/gpu/ws", `${aiUrl.replace(/\/+$/, "")}/`);
+		const wsUrl = new URL("/api/v1/admin/gpu/ws", `${aiUrl.replace(/\/+$/, "")}/`);
 		wsUrl.protocol = wsUrl.protocol === "https:" ? "wss:" : "ws:";
 		const upstream = new WebSocket(wsUrl.toString(), {
 			headers: { "x-flixer-internal-token": secret },

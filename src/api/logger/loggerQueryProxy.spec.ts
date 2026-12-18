@@ -45,7 +45,7 @@ describe("logger query relay", () => {
 		const results = await Promise.all([proxy.query("recent", "?limit=100", undefined, undefined, "Bearer admin"), proxy.query("stats", "?start=a&end=b", undefined, undefined, "Bearer admin")]);
 		expect(issueQueryToken).toHaveBeenCalledOnce();
 		expect(requireAdmin).toHaveBeenCalledTimes(3);
-		expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["https://logger.example/api/logs?limit=100", "https://logger.example/api/logs/stats?start=a&end=b"]);
+		expect(fetcher.mock.calls.map(([url]) => url)).toEqual(["https://logger.example/api/v1/logs?limit=100", "https://logger.example/api/v1/logs/stats?start=a&end=b"]);
 		for (const result of results) {
 			let value = "";
 			for await (const chunk of result.stream) value += chunk.toString();
@@ -65,7 +65,7 @@ describe("logger query relay", () => {
 			message: "The logger rejected the query.",
 		});
 		const [url, options] = fetcher.mock.calls[0]!;
-		expect(url).toBe("https://logger.example/api/logs/stream?app=flixer");
+		expect(url).toBe("https://logger.example/api/v1/logs/stream?app=flixer");
 		expect(new Headers(options?.headers).get("last-event-id")).toBe("cursor");
 		expect(new Headers(options?.headers).get("authorization")).toBe("Bearer query-secret");
 	});

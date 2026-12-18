@@ -1,4 +1,5 @@
 import { CreateExternalIdentities1798300000021 } from "../migrations/createExternalIdentities1798300000021.js";
+import { FixChatMembersRlsRecursion1798700000001 } from "../migrations/fixChatMembersRlsRecursion1798700000001.js";
 import { CreateRadioPhraseCache1798400000001 } from "../migrations/createRadioPhraseCache1798400000001.js";
 import { CreateRadioStations1798400000002 } from "../migrations/createRadioStations1798400000002.js";
 import { AddRadioStationMode1798500000001 } from "../migrations/addRadioStationMode1798500000001.js";
@@ -51,6 +52,7 @@ import { CreatePayments1798300000000 } from "../migrations/createPayments1798300
 import { CreatePaymentSignups1798300000001 } from "../migrations/createPaymentSignups1798300000001.js";
 import { AddPaymentProductRequiresPurchase1798300000002 } from "../migrations/addPaymentProductRequiresPurchase1798300000002.js";
 import { AddTrailerCacheSetting1798300000003 } from "../migrations/addTrailerCacheSetting1798300000003.js";
+import { EnableBuddyAndRadioRls1798600000001 } from "../migrations/enableBuddyAndRadioRls1798600000001.js";
 import { NormalizeChapterTitles1798300000004 } from "../migrations/normalizeChapterTitles1798300000004.js";
 import { CreateAdvertisements1798300000005 } from "../migrations/createAdvertisements1798300000005.js";
 import { CreateAdvertisementAnalytics1798300000006 } from "../migrations/createAdvertisementAnalytics1798300000006.js";
@@ -262,4 +264,6 @@ export const MIGRATIONS = [
 	AddPersonProfileProviderIds1798400000005,
 	AddRadioStationMode1798500000001,
 	AddBookLocator1798600000000,
+	EnableBuddyAndRadioRls1798600000001,
+	FixChatMembersRlsRecursion1798700000001,
 ];

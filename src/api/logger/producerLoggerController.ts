@@ -25,7 +25,7 @@ export class ProducerLoggerController {
 		const app = producers[service as keyof typeof producers];
 		verifyIndexerRequest({
 			method: "GET",
-			path: `/api/internal/logger/${service}`,
+			path: `/api/v1/internal/logger/${service}`,
 			body: new Uint8Array(),
 			timestamp,
 			signature,

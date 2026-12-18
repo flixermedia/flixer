@@ -455,7 +455,7 @@ HTTP_PORT=$(printf '%s\n' "$compose_environment" | sed -n 's/^HTTP_PORT=//p')
 HTTP_PORT=${HTTP_PORT:-8080}
 URL="http://localhost:$HTTP_PORT"
 for _ in $(seq 1 90); do
-    if curl -fsS "$URL/healthz" >/dev/null 2>&1 && curl -fsS "$URL/api/setup/status" >/dev/null 2>&1 \
+    if curl -fsS "$URL/healthz" >/dev/null 2>&1 && curl -fsS "$URL/api/v1/setup/status" >/dev/null 2>&1 \
         && "${COMPOSE[@]}" exec -T meilisearch curl -fsS http://127.0.0.1:7700/health >/dev/null 2>&1; then
         printf '\n%sFlixer is running!%s\n  Open %s to create your admin account.\n' "$G$B" "$N" "$URL"
         printf '  Manage:  %s/manage.sh\n' "$INSTALL_DIR"

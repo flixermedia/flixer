@@ -102,7 +102,7 @@ describe("logger exporter", () => {
 		expect(exporter.status()).toMatchObject({ enabled: true, queued: 0, dropped: 0 });
 		expect(exporter.status().lastDeliveredAt).not.toBeNull();
 		const [url, options] = fetcher.mock.calls[0];
-		expect(url).toBe("https://logger.example/api/logs/batch");
+		expect(url).toBe("https://logger.example/api/v1/logs");
 		expect(new Headers(options.headers).get("x-flixer-log-schema")).toBe("1");
 		expect(new Headers(options.headers).get("authorization")).toBe("Bearer ingest-token");
 		const body = String(options.body);

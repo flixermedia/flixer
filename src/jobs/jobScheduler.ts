@@ -521,7 +521,7 @@ export class JobScheduler {
 	private async runIndexerTask(id: "scan-libraries" | "refresh-metadata" | "trickplay", jobId: string, signal: AbortSignal): Promise<void> {
 		const libraries = await this.libraries.forIndexer();
 		if (libraries.length === 0) return;
-		const before = await this.indexer.request<{ scans: IndexerScanState[] }>("GET", "/internal/stats", { signal });
+		const before = await this.indexer.request<{ scans: IndexerScanState[] }>("GET", "/api/v1/library/stats", { signal });
 		const previousScans = new Map((before.scans ?? []).map((scan) => [scan.libraryId, scan.startedAt]));
 		const requested = new Map<string, string | undefined>();
 		const progressByLibrary = new Map<string, IndexerScanState>();
@@ -533,7 +533,7 @@ export class JobScheduler {
 				inFlight.add(library.id);
 				let result: { queued: boolean };
 				try {
-					result = await this.indexer.request<{ queued: boolean }>("POST", "/internal/scan", {
+					result = await this.indexer.request<{ queued: boolean }>("POST", "/api/v1/library/scans", {
 						body,
 						signal,
 					});
@@ -545,7 +545,7 @@ export class JobScheduler {
 				if (result.queued) requested.set(library.id, previousScans.get(library.id));
 			}
 			while (!signal.aborted && requested.size > 0) {
-				const status = await this.indexer.request<{ scans: IndexerScanState[] }>("GET", "/internal/stats", {
+				const status = await this.indexer.request<{ scans: IndexerScanState[] }>("GET", "/api/v1/library/stats", {
 					signal,
 				});
 				const scans = new Map((status.scans ?? []).map((scan) => [scan.libraryId, scan]));
@@ -576,7 +576,7 @@ export class JobScheduler {
 			if (!signal.aborted) throw error;
 		} finally {
 			if (signal.aborted) {
-				await Promise.all([...new Set([...requested.keys(), ...inFlight])].map((libraryId) => this.indexer.request("POST", `/internal/libraries/${encodeURIComponent(libraryId)}/cancel-tasks`)));
+				await Promise.all([...new Set([...requested.keys(), ...inFlight])].map((libraryId) => this.indexer.request("DELETE", `/api/v1/library/${encodeURIComponent(libraryId)}/tasks`)));
 			}
 		}
 	}
@@ -602,8 +602,8 @@ export class JobScheduler {
 		const secret = appConfig().get("appSecret") ?? "";
 		if (Buffer.byteLength(secret) < 32) throw new Error("APP_SECRET must be set to at least 32 bytes to call flixer-streamer.");
 		const adminKey = createHmac("sha256", secret).update("flixer-streamer:admin:v1").digest("hex");
-		const response = await fetch(`${baseUrl}/streamer/admin/transcode-cache/cleanup`, {
-			method: "POST",
+		const response = await fetch(`${baseUrl}/api/v1/admin/transcoding/cache`, {
+			method: "DELETE",
 			headers: { authorization: `Bearer ${adminKey}` },
 			signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
 		});

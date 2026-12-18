@@ -25,10 +25,10 @@ import { BUDDY_HEADER_NONCE, BUDDY_HEADER_SERVER_ID, BUDDY_HEADER_SIGNATURE, BUD
 import { BuddyUserFederationService } from "./buddyUserFederationService.js";
 
 /**
- * Server-to-server Buddy federation endpoints mounted under `/api/federation/v1`.
+ * Server-to-server Buddy federation endpoints mounted under `/api/v1/federation`.
  * Authenticated via Ed25519 request signatures and distributed anti-replay guards.
  */
-@Controller("/federation/v1")
+@Controller("/federation")
 export class BuddyFederationController {
 
 	constructor(

@@ -14,59 +14,59 @@ interface RouteScopeRule {
  */
 const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
 	// Libraries & Media
-	{ prefix: "/api/media-libraries", read: "libraries:read", write: "libraries:write" },
-	{ prefix: "/api/streamer-roots", read: "libraries:read", write: "libraries:write" },
-	{ prefix: "/api/network-shares", read: "libraries:read", write: "libraries:write" },
-	{ prefix: "/api/media-organization", read: "libraries:read", write: "libraries:write" },
-	{ prefix: "/api/admin/media/search", read: "media:read", write: "media:write" },
-	{ prefix: "/api/admin/media", read: "media:read", write: "media:write" },
-	{ prefix: "/api/duplicate-suggestions", read: "media:read", write: "media:write" },
-	{ prefix: "/api/media", read: "media:read", write: "media:write" },
-	{ prefix: "/api/music", read: "media:read", write: "media:write" },
-	{ prefix: "/api/recommendations", read: "media:read", write: "media:write" },
+	{ prefix: "/api/v1/media-libraries", read: "libraries:read", write: "libraries:write" },
+	{ prefix: "/api/v1/streamer-roots", read: "libraries:read", write: "libraries:write" },
+	{ prefix: "/api/v1/network-shares", read: "libraries:read", write: "libraries:write" },
+	{ prefix: "/api/v1/media-organization", read: "libraries:read", write: "libraries:write" },
+	{ prefix: "/api/v1/admin/media/search", read: "media:read", write: "media:write" },
+	{ prefix: "/api/v1/admin/media", read: "media:read", write: "media:write" },
+	{ prefix: "/api/v1/duplicate-suggestions", read: "media:read", write: "media:write" },
+	{ prefix: "/api/v1/media", read: "media:read", write: "media:write" },
+	{ prefix: "/api/v1/music", read: "media:read", write: "media:write" },
+	{ prefix: "/api/v1/recommendations", read: "media:read", write: "media:write" },
 
 	// Users & Invites
-	{ prefix: "/api/admin/users", read: "users:read", write: "users:write" },
-	{ prefix: "/api/access", read: "users:read", write: "users:write" },
-	{ prefix: "/api/admin/devices", read: "users:read", write: "users:write" },
-	{ prefix: "/api/devices", read: "users:read", write: "users:write" },
-	{ prefix: "/api/admin/invites", read: "invites:read", write: "invites:write" },
-	{ prefix: "/api/invites", read: "invites:read", write: "invites:write" },
+	{ prefix: "/api/v1/admin/users", read: "users:read", write: "users:write" },
+	{ prefix: "/api/v1/access", read: "users:read", write: "users:write" },
+	{ prefix: "/api/v1/admin/devices", read: "users:read", write: "users:write" },
+	{ prefix: "/api/v1/devices", read: "users:read", write: "users:write" },
+	{ prefix: "/api/v1/admin/invites", read: "invites:read", write: "invites:write" },
+	{ prefix: "/api/v1/invites", read: "invites:read", write: "invites:write" },
 
 	// Live TV & Guide
-	{ prefix: "/api/guide", read: "guide:read", write: "guide:write" },
+	{ prefix: "/api/v1/guide", read: "guide:read", write: "guide:write" },
 
 	// Streams & Playback
-	{ prefix: "/api/admin/streams", read: "streams:read", write: "streams:write" },
-	{ prefix: "/api/playback", read: "streams:read", write: "streams:write" },
+	{ prefix: "/api/v1/admin/streams", read: "streams:read", write: "streams:write" },
+	{ prefix: "/api/v1/playback", read: "streams:read", write: "streams:write" },
 
 	// Requests & Issues
-	{ prefix: "/api/requests", read: "requests:read", write: "requests:write" },
-	{ prefix: "/api/issues", read: "issues:read", write: "issues:write" },
-	{ prefix: "/api/issue-reports", read: "issues:read", write: "issues:write" },
+	{ prefix: "/api/v1/requests", read: "requests:read", write: "requests:write" },
+	{ prefix: "/api/v1/issues", read: "issues:read", write: "issues:write" },
+	{ prefix: "/api/v1/issue-reports", read: "issues:read", write: "issues:write" },
 
 	// Indexer, Themes & Providers
-	{ prefix: "/api/admin/indexer", read: "indexer:read", write: "indexer:write" },
-	{ prefix: "/api/indexer", read: "indexer:read", write: "indexer:write" },
-	{ prefix: "/api/themes", read: "indexer:read", write: "indexer:write" },
+	{ prefix: "/api/v1/admin/indexer", read: "indexer:read", write: "indexer:write" },
+	{ prefix: "/api/v1/indexer", read: "indexer:read", write: "indexer:write" },
+	{ prefix: "/api/v1/themes", read: "indexer:read", write: "indexer:write" },
 
 	// System, Analytics, Logging, Settings, Backups, Plugins, Webhooks
-	{ prefix: "/api/admin/overview", read: "overview:read", write: "overview:read" },
-	{ prefix: "/api/version", read: "overview:read", write: "overview:read" },
-	{ prefix: "/api/analytics", read: "analytics:read", write: "analytics:read" },
-	{ prefix: "/api/admin/analytics", read: "analytics:read", write: "analytics:read" },
-	{ prefix: "/api/logger", read: "logging:read", write: "logging:read" },
-	{ prefix: "/api/admin/logs", read: "logging:read", write: "logging:read" },
-	{ prefix: "/api/settings", read: "settings:read", write: "settings:write" },
-	{ prefix: "/api/admin/appearance", read: "settings:read", write: "settings:write" },
-	{ prefix: "/api/admin/mail", read: "settings:read", write: "settings:write" },
-	{ prefix: "/api/admin/notifications", read: "settings:read", write: "settings:write" },
-	{ prefix: "/api/admin/ai", read: "settings:read", write: "settings:write" },
-	{ prefix: "/api/admin/backups", read: "backups:read", write: "backups:write" },
-	{ prefix: "/api/admin/plugins", read: "plugins:read", write: "plugins:write" },
-	{ prefix: "/api/plugins", read: "plugins:read", write: "plugins:write" },
-	{ prefix: "/api/webhooks", read: "webhooks:write", write: "webhooks:write" },
-	{ prefix: "/api/user/webhooks", read: "webhooks:write", write: "webhooks:write" },
+	{ prefix: "/api/v1/admin/overview", read: "overview:read", write: "overview:read" },
+	{ prefix: "/api/v1/version", read: "overview:read", write: "overview:read" },
+	{ prefix: "/api/v1/analytics", read: "analytics:read", write: "analytics:read" },
+	{ prefix: "/api/v1/admin/analytics", read: "analytics:read", write: "analytics:read" },
+	{ prefix: "/api/v1/logger", read: "logging:read", write: "logging:read" },
+	{ prefix: "/api/v1/admin/logs", read: "logging:read", write: "logging:read" },
+	{ prefix: "/api/v1/settings", read: "settings:read", write: "settings:write" },
+	{ prefix: "/api/v1/admin/appearance", read: "settings:read", write: "settings:write" },
+	{ prefix: "/api/v1/admin/mail", read: "settings:read", write: "settings:write" },
+	{ prefix: "/api/v1/admin/notifications", read: "settings:read", write: "settings:write" },
+	{ prefix: "/api/v1/admin/ai", read: "settings:read", write: "settings:write" },
+	{ prefix: "/api/v1/admin/backups", read: "backups:read", write: "backups:write" },
+	{ prefix: "/api/v1/admin/plugins", read: "plugins:read", write: "plugins:write" },
+	{ prefix: "/api/v1/plugins", read: "plugins:read", write: "plugins:write" },
+	{ prefix: "/api/v1/webhooks", read: "webhooks:write", write: "webhooks:write" },
+	{ prefix: "/api/v1/user/webhooks", read: "webhooks:write", write: "webhooks:write" },
 ];
 
 /**
@@ -75,7 +75,7 @@ const ROUTE_SCOPE_RULES: readonly RouteScopeRule[] = [
  */
 export function requiredScopeForRequest(method: string, rawPath: string): string | null {
 	const path = rawPath.split("?")[0] || "/";
-	if (path === "/api/admin/api-keys" || path.startsWith("/api/admin/api-keys/")) {
+	if (path === "/api/v1/admin/api-keys" || path.startsWith("/api/v1/admin/api-keys/")) {
 		return null;
 	}
 	const isRead = READ_METHODS.has(method.toUpperCase());

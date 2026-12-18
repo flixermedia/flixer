@@ -164,7 +164,7 @@ export class BuddyPairingService {
 			throw new BadRequest("Configure this server's Advertised Endpoint before pairing with a Buddy.");
 		}
 
-		const remoteIdentityRes = await this.httpClient.getJson<SignedIdentityDocument>(endpoint, "/api/federation/v1/identity", { signed: false });
+		const remoteIdentityRes = await this.httpClient.getJson<SignedIdentityDocument>(endpoint, "/api/v1/federation/identity", { signed: false });
 		if (remoteIdentityRes.status < 200 || remoteIdentityRes.status >= 300 || !remoteIdentityRes.data) {
 			throw new BadRequest(`Failed to fetch remote server identity (status ${remoteIdentityRes.status}).`);
 		}
@@ -187,7 +187,7 @@ export class BuddyPairingService {
 			inviteToken: token,
 			identity: localIdentity,
 		};
-		const pairRes = await this.httpClient.postJson<{ status?: string; message?: string }>(endpoint, "/api/federation/v1/pair/request", payload, { signed: true });
+		const pairRes = await this.httpClient.postJson<{ status?: string; message?: string }>(endpoint, "/api/v1/federation/pair/request", payload, { signed: true });
 		if (pairRes.status < 200 || pairRes.status >= 300) {
 			const detail = pairRes.data?.message ? `: ${pairRes.data.message}` : "";
 			throw new BadRequest(`Remote server rejected pairing request (status ${pairRes.status})${detail}`);
@@ -211,7 +211,7 @@ export class BuddyPairingService {
 	}
 
 	/**
-	 * Handles an incoming `POST /api/federation/v1/pair/request` from Server B.
+	 * Handles an incoming `POST /api/v1/federation/pair/request` from Server B.
 	 * Verifies the invite token, B's self-signed identity, and the request signature,
 	 * then records B as `pending_approval` (explicit admin acceptance required).
 	 */
@@ -237,7 +237,7 @@ export class BuddyPairingService {
 			throw new Unauthorized("Pairing request nonce has already been used.");
 		}
 
-		const canonical = buildCanonicalRequestString("POST", "/api/federation/v1/pair/request", headers.timestamp, headers.nonce, rawBody);
+		const canonical = buildCanonicalRequestString("POST", "/api/v1/federation/pair/request", headers.timestamp, headers.nonce, rawBody);
 		if (!verifyEd25519(payload.identity.publicKey, canonical, headers.signature)) {
 			await this.auditService.record({
 				remoteServerId: headers.serverId,
@@ -317,7 +317,7 @@ export class BuddyPairingService {
 
 		const localIdentity = await this.identityService.getSignedIdentityDocument();
 		const confirmPayload: BuddyPairConfirmPayload = { identity: localIdentity };
-		const res = await this.httpClient.postJson<{ status?: string; message?: string }>(buddy.advertisedEndpoint, "/api/federation/v1/pair/confirm", confirmPayload, { signed: true });
+		const res = await this.httpClient.postJson<{ status?: string; message?: string }>(buddy.advertisedEndpoint, "/api/v1/federation/pair/confirm", confirmPayload, { signed: true });
 		if (res.status < 200 || res.status >= 300) {
 			const detail = res.data?.message ? `: ${res.data.message}` : "";
 			throw new BadRequest(`Failed to confirm pairing with remote server (status ${res.status})${detail}`);
@@ -361,7 +361,7 @@ export class BuddyPairingService {
 		await repo.delete({ id: buddy.id });
 	}
 
-	/** Server B handles `POST /api/federation/v1/pair/confirm` from Server A. */
+	/** Server B handles `POST /api/v1/federation/pair/confirm` from Server A. */
 	async handleIncomingPairConfirm(
 		headers: { serverId: string; timestamp: string; nonce: string; signature: string },
 		rawBody: string | Buffer,
@@ -387,7 +387,7 @@ export class BuddyPairingService {
 			throw new Forbidden("No pending outbound pairing found for this server.");
 		}
 
-		const canonical = buildCanonicalRequestString("POST", "/api/federation/v1/pair/confirm", headers.timestamp, headers.nonce, rawBody);
+		const canonical = buildCanonicalRequestString("POST", "/api/v1/federation/pair/confirm", headers.timestamp, headers.nonce, rawBody);
 		if (!verifyEd25519(buddy.publicKey, canonical, headers.signature)) {
 			throw new Unauthorized("Invalid pairing confirmation signature.");
 		}

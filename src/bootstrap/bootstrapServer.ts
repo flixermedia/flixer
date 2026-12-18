@@ -98,11 +98,11 @@ async function handleBootstrapRequest(request: IncomingMessage, response: Server
 		return;
 	}
 	const path = (request.url ?? "/").split("?")[0].replace(/\/+$/, "") || "/";
-	if (request.method === "GET" && path === "/api/setup/status") {
+	if (request.method === "GET" && path === "/api/v1/setup/status") {
 		send(response, 200, setupStatus());
 		return;
 	}
-	if (request.method === "GET" && path === "/api/version") {
+	if (request.method === "GET" && path === "/api/v1/version") {
 		send(response, 200, { version });
 		return;
 	}
@@ -117,7 +117,7 @@ async function handleBootstrapRequest(request: IncomingMessage, response: Server
 		}
 		return;
 	}
-	if (path.startsWith("/api/setup/")) {
+	if (path.startsWith("/api/v1/setup/")) {
 		try {
 			if (await handleSetup(request, response, path)) {
 				return;

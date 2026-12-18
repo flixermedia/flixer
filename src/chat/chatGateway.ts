@@ -5,6 +5,7 @@ import { AuthService } from "../api/auth/authService.js";
 import { CallService } from "./callService.js";
 import { ChatService } from "./chatService.js";
 import { CHAT_PATH, ChatSocketServer } from "./chatSocketServer.js";
+import { WsTunnelServer } from "../ws/wsTunnelServer.js";
 
 /** Owns the realtime chat WebSocket. */
 @Injectable()
@@ -17,17 +18,26 @@ export class ChatGateway {
 		private readonly chat: ChatService,
 		private readonly calls: CallService,
 		@Inject(PlatformApplication) private readonly platformApp: PlatformApplication<{ server?: Server }>,
+		@Inject(WsTunnelServer) private readonly wsTunnel?: WsTunnelServer,
 	) {}
 
 	$onReady(): void {
-		const server = this.platformApp.getApp().server;
-		if (!server) {
-			logger().warn("Realtime chat is unavailable: the HTTP server could not be located.");
-			return;
-		}
-		this.socketServer = new ChatSocketServer(async (token) => (await this.authService.getAuthenticatedUser(`Bearer ${token}`)).id, this.chat, this.calls);
-		this.socketServer.attach(server);
-		logger().info(`Realtime chat is available on ${CHAT_PATH}.`);
+		this.wsTunnel?.registerChannel("chat", (_channel, identity, send) => {
+			const unsubChat = this.chat.onEvent((userIds, event) => {
+				if (userIds.includes(identity.userId)) send(event);
+			});
+			const unsubCalls = typeof this.calls?.onSignal === "function"
+				? this.calls.onSignal((userIds, signal) => {
+					if (userIds.includes(identity.userId)) send(signal);
+				})
+				: undefined;
+			return {
+				unsubscribe: () => {
+					unsubChat();
+					unsubCalls?.();
+				},
+			};
+		});
 	}
 
 	$onDestroy(): void {
