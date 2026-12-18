@@ -156,7 +156,7 @@ function searchDocument(item: MediaItem, context: SearchDocumentContext = {}): S
 		artist: item.type === "album" || item.type === "track" ? artists : [],
 		credits,
 		studios: item.type === "movie" || item.type === "series" || item.type === "episode" || item.type === "video" ? unique(ownStudios) : [],
-		description: item.type === "movie" || item.type === "series" || item.type === "episode" || item.type === "album" || item.type === "track" || item.type === "video" ? description : "",
+		description: item.type === "movie" || item.type === "series" || item.type === "episode" || item.type === "album" || item.type === "track" || item.type === "book" || item.type === "audiobook" || item.type === "video" ? description : "",
 		lyrics: item.type === "track" ? (context.lyrics ?? "") : "",
 		year: item.year ?? context.parent?.year ?? context.series?.year ?? null,
 		genres: unique([...strings(metadata.genres), ...strings(context.parent?.metadata?.genres), ...strings(context.series?.metadata?.genres)]),
@@ -614,7 +614,7 @@ export class MediaSearchService {
 			if (!includeRelated && !targetIds.has(item.id)) continue;
 			const parent = item.parentId ? byId.get(item.parentId) : undefined;
 			const series = item.type === "episode" ? seriesFor(item) : undefined;
-			const children = item.type === "album" ? items.filter((child) => child.type === "track" && child.parentId === item.id) : item.type === "series" ? items.filter((child) => child.type === "episode" && seriesFor(child)?.id === item.id) : [];
+			const children = item.type === "album" || item.type === "audiobook" ? items.filter((child) => child.type === "track" && child.parentId === item.id) : item.type === "series" ? items.filter((child) => child.type === "episode" && seriesFor(child)?.id === item.id) : [];
 			documents.push(
 				searchDocument(item, {
 					parent,

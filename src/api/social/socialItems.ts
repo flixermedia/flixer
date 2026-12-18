@@ -19,7 +19,7 @@ export interface SocialItem {
 
 type LoadedSocialItem = SocialItem & { raw: MediaItem; album: MediaItem | null };
 
-export const FAVORITE_TYPES: MediaItemType[] = ["movie", "series", "album", "track", "video"];
+export const FAVORITE_TYPES: MediaItemType[] = ["movie", "series", "album", "track", "book", "audiobook", "video"];
 
 interface StoredImage {
 	type?: unknown;

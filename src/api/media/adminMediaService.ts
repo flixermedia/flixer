@@ -131,6 +131,7 @@ const MEDIA_CATEGORIES = {
 	movies: ["movie", "video"],
 	tvShows: ["series"],
 	music: ["album"],
+	books: ["book", "audiobook"],
 } as const satisfies Record<string, readonly MediaItemType[]>;
 type MediaCategory = keyof typeof MEDIA_CATEGORIES;
 type MediaCategoryCounts = Record<MediaCategory, number>;

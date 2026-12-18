@@ -20,7 +20,7 @@ const PIN_PATTERN = /^\d{6}$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 const MAX_TAGS = 50;
 const VIDEO_TYPES = ["movie", "series", "season", "episode", "video"];
-const TOP_LEVEL_TYPES = ["movie", "series", "album", "video"];
+const TOP_LEVEL_TYPES = ["movie", "series", "album", "book", "audiobook", "video"];
 const PIN_ATTEMPTS = 5;
 const PIN_LOCKOUT_MS = 5 * 60_000;
 

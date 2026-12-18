@@ -32,8 +32,9 @@ import { scheduleAdvertisements } from "../advertisements/adSchedule.js";
 const TOKEN_LIFETIME_SECONDS = 60 * 60;
 const LOCATOR_AAD = "flixer-streamer:media-locator:v1";
 const SAMPLE_EXTENSIONS = new Set([".mp4", ".webm", ".mkv"]);
-const AUDIO_EXTENSIONS = new Set([".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".aiff", ".aif"]);
-const PLAYABLE_TYPES: MediaItemType[] = ["movie", "episode", "video", "track"];
+const AUDIO_EXTENSIONS = new Set([".mp3", ".flac", ".m4a", ".m4b", ".aac", ".ogg", ".opus", ".wav", ".aiff", ".aif"]);
+const BOOK_EXTENSIONS = new Set([".epub", ".pdf", ".cbz", ".txt"]);
+const PLAYABLE_TYPES: MediaItemType[] = ["movie", "episode", "video", "track", "audiobook"];
 
 export interface SampleVideo {
 	id: string;
@@ -220,6 +221,58 @@ export class PlaybackService {
 				streamUrl: this.issue(user.id, { id: ad.id, title: ad.name, container: "mp4", directPlay: true, rootId: AD_ROOT_ID, relativePath: ad.filename }, true).mediaSource.streamUrl,
 			})),
 			...(await this.segments.forItem(item)),
+		};
+	}
+
+	async createBookDeliveryInfo(itemId: string, authorization?: string): Promise<{ id: string; title: string; format: string; url: string; expiresAt: string }> {
+		const policy = await this.access.resolve(authorization);
+		const user = await this.authService.getAuthenticatedUser(authorization);
+		const item = await this.dataSource.getRepository(MediaItem).findOneBy({ id: itemId });
+		if (!item || item.isPlaceholder || (item.type !== "book" && item.type !== "audiobook")) {
+			throw new NotFound("Book not found.");
+		}
+		await this.access.assertPlayable(policy, item.id);
+		const viewer = await this.dataSource.getRepository(User).findOneByOrFail({ id: policy.userId });
+		const context = await this.entitlements.contextFor(item.id);
+		if (context) {
+			await this.entitlements.assertCanPlay(viewer, context);
+		}
+		if (!item.rootId || !item.relativePath) {
+			throw new BadRequest("This book has no file to open.");
+		}
+		const extension = extname(item.relativePath).toLowerCase();
+		if (!BOOK_EXTENSIONS.has(extension) && !AUDIO_EXTENSIONS.has(extension)) {
+			throw new BadRequest("This book format is not supported.");
+		}
+		if (!(await this.originalAllowed(user.id))) {
+			throw new Forbidden("Original files are disabled for your account.");
+		}
+		const secret = this.getSecret();
+		const now = Math.floor(Date.now() / 1000);
+		const playSessionId = randomUUID();
+		const claims = {
+			iss: "flixer",
+			aud: "flixer-streamer",
+			sub: user.id,
+			userId: user.id,
+			mediaItemId: item.id,
+			mediaSourceId: item.id,
+			playSessionId,
+			mediaLocator: this.encryptLocator({ type: "book", rootId: item.rootId, relativePath: item.relativePath }, secret),
+			direct: true,
+			iat: now,
+			exp: now + TOKEN_LIFETIME_SECONDS,
+			jti: randomUUID(),
+		};
+		const signingInput = `${base64Url(JSON.stringify({ alg: "HS256", typ: "JWT" }))}.${base64Url(JSON.stringify(claims))}`;
+		const signature = createHmac("sha256", secret).update(signingInput).digest("base64url");
+		const streamerUrl = (appConfig().get("streamerPublicUrl") || "").replace(/\/+$/, "");
+		return {
+			id: item.id,
+			title: item.title,
+			format: extension.slice(1),
+			url: `${streamerUrl}/streamer/books/${signingInput}.${signature}`,
+			expiresAt: new Date(claims.exp * 1000).toISOString(),
 		};
 	}
 
@@ -534,7 +587,7 @@ export class PlaybackService {
 		};
 	}
 
-	private encryptLocator(locator: { rootId: string; relativePath: string } | { type: "iptv" | "trailer"; url: string }, secret: Buffer): string {
+	private encryptLocator(locator: { rootId: string; relativePath: string } | { type: "book"; rootId: string; relativePath: string } | { type: "iptv" | "trailer"; url: string }, secret: Buffer): string {
 		const key = createHash("sha256")
 			.update(Buffer.concat([Buffer.from(`${LOCATOR_AAD}\0`), secret]))
 			.digest();

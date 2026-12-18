@@ -102,7 +102,7 @@ export class MediaHomeController {
 		}
 		const isLocal = await this.requireVisible(authorization, id);
 		if (!isLocal) return;
-		await this.home.saveProgress(user.id, id.toLowerCase(), request.positionSeconds, request.durationSeconds);
+		await this.home.saveProgress(user.id, id.toLowerCase(), request.positionSeconds, request.durationSeconds, request.locator);
 	}
 
 	@Put("/items/:id/watched")

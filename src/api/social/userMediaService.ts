@@ -343,7 +343,7 @@ export class UserMediaService {
 			where: { id: itemId, isPlaceholder: false },
 			select: { id: true, type: true },
 		});
-		if (!item || !["movie", "series", "album", "video"].includes(item.type)) throw new NotFound("Recommendation item not found.");
+		if (!item || !["movie", "series", "album", "book", "audiobook", "video"].includes(item.type)) throw new NotFound("Recommendation item not found.");
 		await rlsRepo(this.dataSource, RecommendationFeedback).upsert({ userId, itemId, feedback, updatedAt: () => "now()" }, ["userId", "itemId"]);
 	}
 

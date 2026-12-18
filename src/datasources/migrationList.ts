@@ -2,6 +2,7 @@ import { CreateExternalIdentities1798300000021 } from "../migrations/createExter
 import { CreateRadioPhraseCache1798400000001 } from "../migrations/createRadioPhraseCache1798400000001.js";
 import { CreateRadioStations1798400000002 } from "../migrations/createRadioStations1798400000002.js";
 import { AddRadioStationMode1798500000001 } from "../migrations/addRadioStationMode1798500000001.js";
+import { AddBookLocator1798600000000 } from "../migrations/addBookLocator1798600000000.js";
 import { CreatePersonFavorites1798400000003 } from "../migrations/createPersonFavorites1798400000003.js";
 import { AddPersonProfileExternalCredits1798400000004 } from "../migrations/addPersonProfileExternalCredits1798400000004.js";
 import { AddPersonProfileProviderIds1798400000005 } from "../migrations/addPersonProfileProviderIds1798400000005.js";
@@ -260,4 +261,5 @@ export const MIGRATIONS = [
 	AddPersonProfileExternalCredits1798400000004,
 	AddPersonProfileProviderIds1798400000005,
 	AddRadioStationMode1798500000001,
+	AddBookLocator1798600000000,
 ];

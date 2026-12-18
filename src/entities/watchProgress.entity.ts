@@ -20,6 +20,9 @@ export class WatchProgress {
 	@Column({ type: "boolean", default: false })
 	completed!: boolean;
 
+	@Column({ type: "text", nullable: true, default: null })
+	locator!: string | null;
+
 	@UpdateDateColumn({ name: "updated_at", type: "timestamptz" })
 	updatedAt!: Date;
 }

@@ -63,7 +63,7 @@ ExecStart=/bin/sh -c 'mkdir -p /run/flixer-secrets/logger && chown -R flixer:fli
 WantedBy=multi-user.target
 EOF
 
-cat <<'EOF' >"$PKG_DIR/lib/systemd/system/flixer-api.service"
+cat <<EOF >"$PKG_DIR/lib/systemd/system/flixer-api.service"
 [Unit]
 Description=Flixer Media Server API
 After=network.target postgresql.service redis-server.service flixer-secrets.service flixer-logger.service
@@ -75,6 +75,7 @@ User=flixer
 Group=flixer
 WorkingDirectory=/opt/flixer/api
 Environment=PORT=8081
+Environment=APP_VERSION=${VERSION}
 EnvironmentFile=-/etc/flixer/flixer.env
 ExecStart=/opt/flixer/node/bin/node /opt/flixer/api/dist/index.js
 Restart=always

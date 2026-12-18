@@ -1,6 +1,6 @@
 import { Column, CreateDateColumn, Entity, PrimaryColumn } from "typeorm";
 
-export const MEDIA_LIBRARY_TYPES = ["movies", "tvshows", "music", "homevideos", "mixed"] as const;
+export const MEDIA_LIBRARY_TYPES = ["movies", "tvshows", "music", "homevideos", "books", "mixed"] as const;
 export type MediaLibraryType = (typeof MEDIA_LIBRARY_TYPES)[number];
 
 export const MEDIA_IMAGE_STORAGES = ["cache", "alongside"] as const;

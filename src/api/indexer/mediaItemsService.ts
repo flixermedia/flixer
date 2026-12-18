@@ -13,7 +13,7 @@ import { normalizeChapterField } from "../media/chapterTitles.js";
 import { MediaLibrary } from "../../entities/mediaLibrary.entity.js";
 import { isRecord } from "../../utils/isRecord.js";
 
-const CREDITED_TYPES: MediaItemType[] = ["movie", "series", "album", "video"];
+const CREDITED_TYPES: MediaItemType[] = ["movie", "series", "album", "book", "audiobook", "video"];
 /** What flixer-indexer sends to POST /api/indexer/media/items. */
 interface IndexerItemPayload {
 	libraryId: string;
@@ -584,9 +584,13 @@ export class MediaItemsService {
 	}
 
 	private async resolveParent(manager: EntityManager, payload: IndexerItemPayload): Promise<string | null> {
-		const parentType = PARENT_TYPES[payload.type];
+		let parentType = PARENT_TYPES[payload.type];
 		if (!parentType) return null;
 		const { libraryId, parentExternalKey, parentPath } = payload;
+		if (payload.type === "track") {
+			const library = await manager.findOneBy(MediaLibrary, { id: libraryId });
+			if (library?.type === "books") parentType = "audiobook";
+		}
 		if (!parentPath) {
 			if (!parentExternalKey) return null;
 			const parent = await manager.findOneBy(MediaItem, { libraryId, externalKey: parentExternalKey, type: parentType });

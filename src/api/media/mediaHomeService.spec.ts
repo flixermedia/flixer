@@ -329,6 +329,6 @@ describe("MediaHomeService search ranking", () => {
 
 		await service.search("user-1", "lyrics", { includeChildren: true });
 
-		expect(mediaSearch.searchIds).toHaveBeenCalledWith("lyrics", expect.objectContaining({ type: ["movie", "series", "album", "video", "episode", "track"] }));
+		expect(mediaSearch.searchIds).toHaveBeenCalledWith("lyrics", expect.objectContaining({ type: ["movie", "series", "album", "book", "audiobook", "video", "episode", "track"] }));
 	});
 });

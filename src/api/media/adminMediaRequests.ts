@@ -53,6 +53,10 @@ export class WatchProgressRequest {
 	@Integer()
 	@Minimum(0)
 	durationSeconds!: number;
+
+	@Property(String)
+	@MaxLength(512)
+	locator?: string;
 }
 
 /** A manually edited chapter range, measured from the start of the media. */

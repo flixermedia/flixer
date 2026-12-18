@@ -1,6 +1,6 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryColumn, UpdateDateColumn } from "typeorm";
 
-export const MEDIA_ITEM_TYPES = ["movie", "series", "season", "episode", "album", "track", "video"] as const;
+export const MEDIA_ITEM_TYPES = ["movie", "series", "season", "episode", "album", "track", "book", "audiobook", "video"] as const;
 export type MediaItemType = (typeof MEDIA_ITEM_TYPES)[number];
 export const MATCH_CONFIDENCES = ["unknown", "high", "medium", "low", "unidentified"] as const;
 export type MatchConfidence = (typeof MATCH_CONFIDENCES)[number];

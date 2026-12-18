@@ -57,11 +57,12 @@ const FEATURED_COUNT = 5;
 const FEATURED_CANDIDATES = 40;
 const ROW_SIZE = 20;
 /** Item types that make up a library's top level; seasons, episodes and tracks sit beneath them. */
-const TOP_LEVEL_TYPES: MediaItemType[] = ["movie", "series", "album", "video"];
+const TOP_LEVEL_TYPES: MediaItemType[] = ["movie", "series", "album", "book", "audiobook", "video"];
 const NESTED_SEARCH_TYPES: MediaItemType[] = ["episode", "track"];
 const SEARCH_TYPE_FAMILIES: Partial<Record<MediaItemType, MediaItemType[]>> = {
 	series: ["series", "episode"],
 	album: ["album", "track"],
+	audiobook: ["audiobook", "track"],
 };
 const SEARCH_LIMIT = 60;
 type MediaSearchEngine = "meilisearch" | "postgresql" | "none";
@@ -114,7 +115,26 @@ const BROWSE_KINDS: Record<string, MediaItemType[]> = {
 	movies: ["movie", "video"],
 	tv: ["series"],
 	music: ["album"],
+	books: ["book", "audiobook"],
 };
+
+/** Hide audiobooks from Books lists when a companion book exists in the same folder or title. */
+const AUDIOBOOK_WITHOUT_BOOK_SQL = `NOT (
+	item.type = 'audiobook'
+	AND EXISTS (
+		SELECT 1 FROM media_items b
+		WHERE b.library_id = item.library_id
+			AND b.type = 'book'
+			AND b.is_placeholder = false
+			AND (
+				item.path LIKE regexp_replace(b.path, '/[^/]+$', '') || '/%'
+				OR (
+					regexp_replace(b.path, '/[^/]+$', '') = regexp_replace(item.path, '/[^/]+$', '')
+					AND lower(b.title) = lower(item.title)
+				)
+			)
+	)
+)`;
 
 interface StoredImage {
 	type?: unknown;
@@ -266,7 +286,7 @@ export interface ContinueCard {
 const COMPLETED_FRACTION = 0.92;
 /** Watching less than this isn't worth resuming. */
 const MIN_RESUME_SECONDS = 20;
-const CONTINUE_TYPES: MediaItemType[] = ["movie", "episode", "video"];
+const CONTINUE_TYPES: MediaItemType[] = ["movie", "episode", "video", "book", "audiobook"];
 const CONTINUE_LIMIT = 20;
 
 /** The content shown on the signed-in home page. */
@@ -302,17 +322,18 @@ export class MediaHomeService {
 	}
 
 	async home(userId: string, policy: AccessPolicy) {
-		const [libraries, movies, shows, albums, candidates, continueWatching] = await Promise.all([this.libraries(policy), this.latest(["movie"], ROW_SIZE, policy, userId), this.latest(["series"], ROW_SIZE, policy, userId), this.latest(["album"], ROW_SIZE, policy), this.latest(["movie", "series"], FEATURED_CANDIDATES, policy, userId), this.continueWatching(userId, policy)]);
+		const [libraries, movies, shows, albums, books, candidates, continueWatching] = await Promise.all([this.libraries(policy), this.latest(["movie"], ROW_SIZE, policy, userId), this.latest(["series"], ROW_SIZE, policy, userId), this.latest(["album"], ROW_SIZE, policy), this.latest(["book", "audiobook"], ROW_SIZE, policy, userId), this.latest(["movie", "series"], FEATURED_CANDIDATES, policy, userId), this.continueWatching(userId, policy)]);
 
 		const featured = candidates
 			.filter((item) => item.backdrop !== null)
 			.slice(0, FEATURED_COUNT)
 			.map(({ raw, ...card }) => ({ ...card, ...raw }));
 
-		const [moviesRemote, showsRemote, albumsRemote] = await Promise.all([
+		const [moviesRemote, showsRemote, albumsRemote, booksRemote] = await Promise.all([
 			loadRemoteItemsByTypes(this.dataSource, ["movie"], { limit: ROW_SIZE }),
 			loadRemoteItemsByTypes(this.dataSource, ["series"], { limit: ROW_SIZE }),
 			loadRemoteItemsByTypes(this.dataSource, ["album"], { limit: ROW_SIZE }),
+			loadRemoteItemsByTypes(this.dataSource, ["book", "audiobook"], { limit: ROW_SIZE }),
 		]);
 
 		const toHomeCard = (r: RemoteMediaItem, buddyName: string) => ({
@@ -355,23 +376,30 @@ export class MediaHomeService {
 			recentMovies: mergeHomeRow(movies.map(({ raw: _raw, ...card }) => card), moviesRemote),
 			recentShows: mergeHomeRow(shows.map(({ raw: _raw, ...card }) => card), showsRemote),
 			recentAlbums: mergeHomeRow(albums.map(({ raw: _raw, ...card }) => card), albumsRemote),
+			recentBooks: mergeHomeRow(books.map(({ raw: _raw, ...card }) => card), booksRemote),
 		};
 	}
 
 	async getProgress(userId: string, itemId: string) {
 		const row = await rlsRepo(this.dataSource, WatchProgress).findOneBy({ userId, itemId });
-		return { positionSeconds: row && !row.completed ? row.positionSeconds : 0, completed: row?.completed ?? false };
+		return {
+			positionSeconds: row && !row.completed ? row.positionSeconds : 0,
+			durationSeconds: row?.durationSeconds ?? 0,
+			completed: row?.completed ?? false,
+			locator: row && !row.completed ? (row.locator ?? null) : null,
+		};
 	}
 
 	/** Records a position; finishing an item marks it completed so it leaves "Continue watching". */
-	async saveProgress(userId: string, itemId: string, positionSeconds: number, durationSeconds: number) {
+	async saveProgress(userId: string, itemId: string, positionSeconds: number, durationSeconds: number, locator?: string) {
 		const item = await this.dataSource.getRepository(MediaItem).findOne({ where: { id: itemId }, select: { id: true, type: true } });
 		if (!item || !CONTINUE_TYPES.includes(item.type)) {
 			throw new NotFound("Media item not found.");
 		}
 		const repo = rlsRepo(this.dataSource, WatchProgress);
 		const completed = durationSeconds > 0 && positionSeconds >= durationSeconds * COMPLETED_FRACTION;
-		if (!completed && positionSeconds < MIN_RESUME_SECONDS) {
+		const cleanLocator = typeof locator === "string" && locator.trim() ? locator.trim().slice(0, 512) : null;
+		if (!completed && !cleanLocator && positionSeconds < MIN_RESUME_SECONDS) {
 			const existing = await repo.findOneBy({ userId, itemId });
 			if (!existing) {
 				return;
@@ -384,6 +412,7 @@ export class MediaHomeService {
 				positionSeconds: completed ? 0 : positionSeconds,
 				durationSeconds,
 				completed,
+				locator: completed ? null : cleanLocator,
 				updatedAt: new Date(),
 			},
 			["userId", "itemId"],
@@ -511,7 +540,35 @@ export class MediaHomeService {
 		const parent = item.parentId ? await repo.findOneBy({ id: item.parentId }) : null;
 		const series = parent?.parentId && parent.type === "season" ? await repo.findOneBy({ id: parent.parentId }) : null;
 
-		const children = await repo.createQueryBuilder("child").where("child.parent_id = :id", { id }).andWhere("child.is_placeholder = false").orderBy("child.season_number", "ASC", "NULLS LAST").addOrderBy("child.episode_number", "ASC", "NULLS LAST").addOrderBy("COALESCE(child.sort_title, child.title)", "ASC").getMany();
+		let children = await repo.createQueryBuilder("child").where("child.parent_id = :id", { id }).andWhere("child.is_placeholder = false").orderBy("child.season_number", "ASC", "NULLS LAST").addOrderBy("child.episode_number", "ASC", "NULLS LAST").addOrderBy("COALESCE(child.sort_title, child.title)", "ASC").getMany();
+
+		let audiobookId: string | null = null;
+		if (item.type === "book") {
+			const bookDir = item.path.replace(/\/[^/]+$/, "");
+			const companion = await repo
+				.createQueryBuilder("ab")
+				.where("ab.library_id = :libraryId", { libraryId: item.libraryId })
+				.andWhere("ab.type = 'audiobook'")
+				.andWhere("ab.is_placeholder = false")
+				.andWhere("(ab.path LIKE :subPrefix OR (regexp_replace(ab.path, '/[^/]+$', '') = :bookDir AND lower(ab.title) = lower(:title)))", {
+					subPrefix: `${bookDir}/%`,
+					bookDir,
+					title: item.title,
+				})
+				.orderBy("ab.created_at", "ASC")
+				.getOne();
+			if (companion) {
+				audiobookId = companion.id;
+				children = await repo
+					.createQueryBuilder("child")
+					.where("child.parent_id = :abId", { abId: companion.id })
+					.andWhere("child.is_placeholder = false")
+					.orderBy("child.season_number", "ASC", "NULLS LAST")
+					.addOrderBy("child.episode_number", "ASC", "NULLS LAST")
+					.addOrderBy("COALESCE(child.sort_title, child.title)", "ASC")
+					.getMany();
+			}
+		}
 
 		// A show lists its episodes under each season so the page can show everything at once.
 		const grandchildren =
@@ -627,6 +684,7 @@ export class MediaHomeService {
 			backdropBlurhash: imageBlurhash(item.images, ["backdrop", "thumb"]),
 			logo: imageIndex(item.images, ["logo"]),
 			...(item.type === "track" ? { lyricsStatus: lyricsStatusById.get(item.id) ?? "none" } : {}),
+			...(item.type === "book" ? { audiobookId } : {}),
 			updatedAt: item.updatedAt,
 			hasTheme: this.themes ? await this.themes.hasTheme(item) : false,
 			parent: parent ? { id: parent.id, type: parent.type, title: parent.title } : null,
@@ -898,10 +956,11 @@ export class MediaHomeService {
 			backdropBlurhash: imageBlurhash(item.images, ["backdrop", "thumb"]),
 			logo: imageIndex(item.images, ["logo"]),
 			...(item.type === "track" ? { lyricsStatus: lyricsStatusById.get(item.id) ?? "none" } : {}),
+			...(item.type === "book" ? { audiobookId } : {}),
 			updatedAt: item.updatedAt,
 		}));
 		const shapedLocal = policy ? await this.access.shape(policy, cards) : cards;
-		const remoteSearchTypes: MediaItemType[] = filters.type && (TOP_LEVEL_TYPES.includes(filters.type as MediaItemType) || NESTED_SEARCH_TYPES.includes(filters.type as MediaItemType)) ? [filters.type as MediaItemType] : ["movie", "series", "album", "video"];
+		const remoteSearchTypes: MediaItemType[] = filters.type && (TOP_LEVEL_TYPES.includes(filters.type as MediaItemType) || NESTED_SEARCH_TYPES.includes(filters.type as MediaItemType)) ? [filters.type as MediaItemType] : TOP_LEVEL_TYPES;
 		const remote = await loadRemoteItemsByTypes(this.dataSource, remoteSearchTypes, { query, limit: SEARCH_LIMIT });
 		const merged = mergeCardsWithRemoteItems(
 			shapedLocal.map((c) => ({ ...c, imageVersion: c.updatedAt, genres: [] as string[], overview: null, runtimeMinutes: null, rating: null })),
@@ -918,6 +977,7 @@ export class MediaHomeService {
 			throw new NotFound("Unknown section.");
 		}
 		const query = this.dataSource.getRepository(MediaItem).createQueryBuilder("item").select(["item.id", "item.type", "item.title", "item.year", "item.images", "item.updatedAt"]).where("item.is_placeholder = false").andWhere("item.type IN (:...types)", { types });
+		if (kind === "books") query.andWhere(AUDIOBOOK_WITHOUT_BOOK_SQL);
 		this.access.restrict(query, "item", policy);
 		applyBrowseFilters(query, filters);
 		// RAW SQL: jsonb array EXISTS filter on genres
@@ -1953,6 +2013,7 @@ export class MediaHomeService {
 	/** Newest items first; with a user, titles they have marked (or finished) watching are left out. */
 	private async latest(types: MediaItemType[], limit: number, policy: AccessPolicy, userId?: string) {
 		const query = this.dataSource.getRepository(MediaItem).createQueryBuilder("item");
+		if (types.includes("audiobook")) query.andWhere(AUDIOBOOK_WITHOUT_BOOK_SQL);
 		this.access.restrict(query, "item", policy, { content: true });
 		if (userId) {
 			query.andWhere(

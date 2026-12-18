@@ -35,6 +35,15 @@ export class PlaybackController {
 		return this.playbackService.createItemDownloadInfo(id.toLowerCase(), authorization);
 	}
 
+	@Post("/items/:id/book-info")
+	@Security("BearerAuth")
+	itemBookInfo(@PathParams("id") id: string, @HeaderParams("authorization") authorization?: string) {
+		if (!AuthService.isUuid(id)) {
+			throw new NotFound("Book not found.");
+		}
+		return this.playbackService.createBookDeliveryInfo(id.toLowerCase(), authorization);
+	}
+
 	@Post("/guide-channels/:id/playback-info")
 	@Security("BearerAuth")
 	channelPlaybackInfo(@PathParams("id") id: string, @HeaderParams("authorization") authorization?: string) {
