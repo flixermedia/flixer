@@ -3,6 +3,7 @@ import { BodyParams, HeaderParams, PathParams, QueryParams } from "@tsed/platfor
 import { Delete, Get, Patch, Post, Security } from "@tsed/schema";
 import { AuthService } from "../auth/authService.js";
 import { CompanionStatusService } from "../companions/companionStatusService.js";
+import { MediaLibrariesService } from "../mediaLibraries/mediaLibrariesService.js";
 import { FetcherProxyService } from "./fetcherProxyService.js";
 
 @Controller("/admin/fetcher")
@@ -12,6 +13,7 @@ export class FetcherAdminController {
 		private readonly authService: AuthService,
 		private readonly fetcher: FetcherProxyService,
 		private readonly companions: CompanionStatusService,
+		private readonly libraries: MediaLibrariesService,
 	) {}
 
 	@Get("/status")
@@ -19,6 +21,12 @@ export class FetcherAdminController {
 		await this.authService.requireAdmin(authorization);
 		const availability = await this.companions.getAvailability(true);
 		return { available: availability.fetcher };
+	}
+
+	@Get("/libraries")
+	async listFlixerLibraries(@HeaderParams("authorization") authorization?: string) {
+		await this.authService.requireAdmin(authorization);
+		return this.libraries.list();
 	}
 
 	@Get("/media")
@@ -29,9 +37,37 @@ export class FetcherAdminController {
 	}
 
 	@Post("/media")
-	async addMedia(@BodyParams() body: unknown, @HeaderParams("authorization") authorization?: string) {
+	async addMedia(
+		@BodyParams() body: { mediaType: string; title: string; year?: number | null; libraryId?: string | null },
+		@HeaderParams("authorization") authorization?: string,
+	) {
 		await this.authService.requireAdmin(authorization);
-		return this.fetcher.request("POST", "/api/v1/media", body);
+		let rootFolderId: string | null = null;
+		const libs = await this.libraries.list();
+		const typeMap: Record<string, string[]> = {
+			movie: ["movies", "mixed"],
+			series: ["tvshows", "mixed"],
+			music: ["music", "mixed"],
+			book: ["books", "mixed"],
+		};
+		const chosen = body.libraryId
+			? libs.find((l) => l.id === body.libraryId)
+			: libs.find((l) => (typeMap[body.mediaType] ?? []).includes(l.type));
+		const folderLocation = chosen?.folders.find((f) => f.available)?.location ?? chosen?.folders[0]?.location;
+		if (folderLocation) {
+			const existingRoots = await this.fetcher.request<Array<{ id: string; path: string }>>("GET", "/api/v1/settings/root-folders");
+			const match = existingRoots.find((r) => r.path === folderLocation);
+			if (match) {
+				rootFolderId = match.id;
+			} else {
+				const created = await this.fetcher.request<{ id: string }>("POST", "/api/v1/settings/root-folders", {
+					mediaType: body.mediaType,
+					path: folderLocation,
+				});
+				rootFolderId = created.id;
+			}
+		}
+		return this.fetcher.request("POST", "/api/v1/media", { ...body, rootFolderId });
 	}
 
 	@Delete("/media/:id")
