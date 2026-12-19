@@ -46,9 +46,9 @@ exit 0
 
 		const dry = run(["--yes", "--dry-run", "--no-start"]);
 		assert.equal(dry.status, 0, dry.stderr);
-		assert.match(dry.stdout, /\[dry-run\] .*apt-get -o Dpkg::Options::=--force-unsafe-io install -y flixer flixer-web flixer-streamer flixer-indexer flixer-logger flixer-updater flixer-ai/);
+		assert.match(dry.stdout, /\[dry-run\] .*apt-get -o Dpkg::Options::=--force-unsafe-io install -y flixer flixer-web flixer-streamer flixer-indexer flixer-logger flixer-updater flixer-ai flixer-fetcher/);
 
-		const noAi = run(["--yes", "--dry-run", "--no-ai", "--no-start"]);
+		const noAi = run(["--yes", "--dry-run", "--no-ai", "--no-fetcher", "--no-start"]);
 		assert.equal(noAi.status, 0, noAi.stderr);
 		assert.match(noAi.stdout, /\[dry-run\] .*apt-get -o Dpkg::Options::=--force-unsafe-io install -y flixer flixer-web flixer-streamer flixer-indexer flixer-logger flixer-updater\n/);
 

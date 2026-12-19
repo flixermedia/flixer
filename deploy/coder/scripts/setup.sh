@@ -182,7 +182,7 @@ RUN="$HOME/.flixer-run"
 RUN_LOGS="$RUN/logs"
 RUN_PIDS="$RUN/pids"
 mkdir -p "$RUN" "$RUN_LOGS" "$RUN_PIDS"
-SERVICES="logger api streamer indexer ai updater web"
+SERVICES="logger api streamer indexer ai fetcher updater web"
 
 command_for() {
   case "$1" in
@@ -191,6 +191,7 @@ command_for() {
     streamer) echo "$ROOT/flixer-streamer|go run ./cmd/flixer-streamer" ;;
     indexer) echo "$ROOT/flixer-indexer|go run ./cmd/flixer-indexer" ;;
     ai) echo "$ROOT/flixer-ai|$ROOT/flixer-ai/.venv/bin/uvicorn flixer_ai.main:app --host 127.0.0.1 --port 8094" ;;
+    fetcher) echo "$ROOT/flixer-fetcher|npm start" ;;
     updater) echo "$ROOT/flixer-updater|go run ./cmd/flixer-updater" ;;
     web) echo "$ROOT/flixer-web|npm run dev -- --port 5175" ;;
   esac
@@ -203,6 +204,7 @@ match_for() {
     streamer) echo 'go run|go-build|flixer-streamer' ;;
     indexer) echo 'go run|go-build|flixer-indexer' ;;
     ai) echo 'uvicorn flixer_ai.main:app|python.*flixer_ai.main' ;;
+    fetcher) echo 'flixer-fetcher|tsx watch src/index.ts' ;;
     updater) echo 'go run|go-build|flixer-updater' ;;
     web) echo 'npm run dev.*5175|vite.*5175' ;;
   esac
@@ -215,6 +217,7 @@ port_for() {
     streamer) echo 8091 ;;
     indexer) echo 8092 ;;
     ai) echo 8094 ;;
+    fetcher) echo 8099 ;;
     updater) echo 8093 ;;
     web) echo 5175 ;;
   esac
@@ -226,6 +229,7 @@ health_url_for() {
     api) echo "http://127.0.0.1:8083/healthz" ;;
     updater) echo "http://127.0.0.1:8093/healthz" ;;
     ai) echo "http://127.0.0.1:8094/healthz" ;;
+    fetcher) echo "http://127.0.0.1:8099/healthz" ;;
     web) echo "http://127.0.0.1:5175/" ;;
     *) echo "" ;;
   esac

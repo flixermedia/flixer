@@ -9,6 +9,8 @@
 #   --update           update all Flixer packages via apt without overwriting configuration
 #   --with-ai          install the optional flixer-ai package (default)
 #   --no-ai            skip flixer-ai
+#   --with-fetcher     install the default flixer-fetcher package (default)
+#   --no-fetcher       skip flixer-fetcher
 #   --port <port>      HTTP port for Nginx (default 80)
 #   --data <path>      data folder (default /var/lib/flixer)
 #   --media <path>     media folder (default /var/lib/flixer/media)
@@ -24,6 +26,7 @@ DATA_PATH="${FLIXER_DATA_PATH:-/var/lib/flixer}"
 MEDIA_PATH="${FLIXER_MEDIA_PATH:-/var/lib/flixer/media}"
 HTTP_PORT="${FLIXER_HTTP_PORT:-80}"
 WITH_AI=true
+WITH_FETCHER=true
 MODE=install
 ASSUME_YES=false
 DRY_RUN=false
@@ -41,6 +44,8 @@ while [ $# -gt 0 ]; do
         --update) MODE=update; shift ;;
         --with-ai) WITH_AI=true; shift ;;
         --no-ai) WITH_AI=false; shift ;;
+        --with-fetcher) WITH_FETCHER=true; shift ;;
+        --no-fetcher) WITH_FETCHER=false; shift ;;
         --port) HTTP_PORT="${2:?}"; shift 2 ;;
         --data) DATA_PATH="${2:?}"; shift 2 ;;
         --media) MEDIA_PATH="${2:?}"; shift 2 ;;
@@ -85,6 +90,9 @@ if [ "$MODE" = "update" ]; then
     if dpkg -s flixer-ai >/dev/null 2>&1; then
         PKGS+=(flixer-ai)
     fi
+    if dpkg -s flixer-fetcher >/dev/null 2>&1; then
+        PKGS+=(flixer-fetcher)
+    fi
     as_root env DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Options::=--force-unsafe-io install -y --only-upgrade "${PKGS[@]}"
     ok "Flixer packages updated"
     exit 0
@@ -121,6 +129,9 @@ as_root apt-get update -qq
 INSTALL_PKGS=(flixer flixer-web flixer-streamer flixer-indexer flixer-logger flixer-updater)
 if $WITH_AI; then
     INSTALL_PKGS+=(flixer-ai)
+fi
+if $WITH_FETCHER; then
+    INSTALL_PKGS+=(flixer-fetcher)
 fi
 as_root env DEBIAN_FRONTEND=noninteractive apt-get -o Dpkg::Options::=--force-unsafe-io install -y "${INSTALL_PKGS[@]}"
 
@@ -270,6 +281,7 @@ INDEXER_URL=http://127.0.0.1:8092
 UPDATER_URL=http://127.0.0.1:8093
 UPDATER_MODE=systemd
 FLIXER_AI_URL=http://127.0.0.1:8094
+FLIXER_FETCHER_URL=http://127.0.0.1:8099
 WEB_INTERNAL_URL=http://127.0.0.1:$HTTP_PORT
 FLIXER_URL=http://127.0.0.1:8081
 SMB_MOUNT_SUDO=true
@@ -376,6 +388,9 @@ EOF
     SERVICES+=(meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater)
     if $WITH_AI; then
         SERVICES+=(flixer-ai)
+    fi
+    if $WITH_FETCHER; then
+        SERVICES+=(flixer-fetcher)
     fi
     as_root systemctl daemon-reload
     as_root systemctl enable "${SERVICES[@]}"
