@@ -64,9 +64,6 @@ EXTRA_PKGS=()
 if [ "${FLIXER_WITH_AI:-true}" = "true" ]; then
   EXTRA_PKGS+=(flixer-ai)
 fi
-if [ "${FLIXER_WITH_FETCHER:-true}" = "true" ]; then
-  EXTRA_PKGS+=(flixer-fetcher)
-fi
 
 msg_info "Installing Flixer Packages"
 $STD apt-get -o Dpkg::Options::=--force-unsafe-io install -y flixer flixer-web flixer-streamer flixer-indexer flixer-logger flixer-updater "${EXTRA_PKGS[@]}"
@@ -174,7 +171,6 @@ INDEXER_URL=http://127.0.0.1:8092
 UPDATER_URL=http://127.0.0.1:8093
 UPDATER_MODE=systemd
 FLIXER_AI_URL=http://127.0.0.1:8094
-FLIXER_FETCHER_URL=http://127.0.0.1:8099
 WEB_INTERNAL_URL=http://127.0.0.1
 FLIXER_URL=http://127.0.0.1:8081
 SMB_MOUNT_SUDO=true
@@ -222,9 +218,6 @@ systemctl daemon-reload
 systemctl enable -q --now flixer-secrets meilisearch flixer-logger flixer-api flixer-streamer flixer-indexer flixer-updater
 if [ "${FLIXER_WITH_AI:-true}" = "true" ]; then
   systemctl enable -q --now flixer-ai
-fi
-if [ "${FLIXER_WITH_FETCHER:-true}" = "true" ]; then
-  systemctl enable -q --now flixer-fetcher
 fi
 msg_ok "Configured Flixer"
 

@@ -79,4 +79,3 @@ export { RadioController } from "./api/radio/radioController.js";
 export { RadioAdminController } from "./api/radio/radioAdminController.js";
 export { DjController } from "./api/radio/djController.js";
 export { RadioGateway } from "./api/radio/radioSocketServer.js";
-export { FetcherAdminController } from "./api/fetcher/fetcherAdminController.js";

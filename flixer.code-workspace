@@ -65,9 +65,6 @@
 		},
 		{
 			"path": "../flixer-dj"
-		},
-		{
-			"path": "../flixer-fetcher"
 		}
 	],
 	"settings": {

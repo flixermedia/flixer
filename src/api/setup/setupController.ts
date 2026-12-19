@@ -7,7 +7,6 @@ import { setupStatus } from "../../bootstrap/setupStatus.js";
 import { synchronizeSettings } from "../../config/settingsSync.js";
 import { isMaintenanceModeEnabled } from "../settings/maintenanceGuard.js";
 import { DefaultDataSource } from "../../datasources/defaultDataSource.datasource.js";
-import { CompanionStatusService } from "../companions/companionStatusService.js";
 import { User } from "../../entities/user.entity.js";
 import { RECOVERY_CODE_HEADER } from "../../setup/recovery.js";
 import { handleSetupRequest } from "../../setup/setupApi.js";
@@ -20,7 +19,6 @@ export class SetupController {
 	constructor(
 		private readonly authService: AuthService,
 		@Inject(DefaultDataSource) private readonly dataSource: DataSource,
-		private readonly companions: CompanionStatusService,
 	) {}
 
 	/** Public, and answers the same way during bootstrap and normal operation. */
@@ -32,11 +30,9 @@ export class SetupController {
 		} catch {
 			maintenance = false;
 		}
-		const companions = await this.companions.getAvailability().catch(() => ({ ai: false, fetcher: false }));
 		return {
 			...setupStatus(),
 			maintenance,
-			companions,
 		};
 	}
 

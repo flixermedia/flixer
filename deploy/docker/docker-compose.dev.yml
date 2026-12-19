@@ -82,7 +82,6 @@ services:
             STREAMER_INTERNAL_URL: http://streamer:8091
             INDEXER_URL: http://indexer:8092
             FLIXER_AI_URL: http://ai:8094
-            FLIXER_FETCHER_URL: http://fetcher:8099
             MEILISEARCH_URL: http://meilisearch:7700
         volumes:
             - ${MEDIA_PATH:-../../media}:/media:ro
@@ -196,33 +195,6 @@ services:
             - flixer-secrets:/run/flixer-secrets:ro
         expose:
             - "8094"
-        restart: unless-stopped
-        init: true
-
-    fetcher:
-        build:
-            context: ../../../flixer-fetcher
-            dockerfile: Dockerfile
-        image: flixer-dev/fetcher:local
-        depends_on:
-            postgres:
-                condition: service_healthy
-        environment:
-            PORT: 8099
-            DATABASE_URL: postgres://flixer:flixer@postgres:5432/flixer
-            DATABASE_SCHEMA: fetcher
-            INDEXER_URL: http://indexer:8092
-            FLIXER_URL: http://api:8081
-            DOWNLOAD_DIR: /data/fetcher/downloads
-            STAGING_DIR: /data/fetcher/staging
-        volumes:
-            - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/fetcher:/data/fetcher
-            - ${MEDIA_DIR:?Set MEDIA_DIR in .env to your media library folder}:/media
-        expose:
-            - "8099"
-        ports:
-            - "6881:6881/tcp"
-            - "6881:6881/udp"
         restart: unless-stopped
         init: true
 
