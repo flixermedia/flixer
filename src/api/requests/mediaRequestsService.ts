@@ -12,8 +12,6 @@ import { UserAccessPolicy } from "../../entities/userAccessPolicy.entity.js";
 import { Setting } from "../../entities/setting.entity.js";
 import { User } from "../../entities/user.entity.js";
 import type { PublicUser } from "../auth/authService.js";
-import { CompanionStatusService } from "../companions/companionStatusService.js";
-import { FetcherProxyService } from "../fetcher/fetcherProxyService.js";
 import { NotificationService } from "../notifications/notificationService.js";
 import { ArrError } from "./arrClient.js";
 import { type DiscoverSection, type ExternalCardType, type ExternalMediaCard, type ExternalMediaDetail, normalizeTitle } from "./externalMetadata.js";
@@ -86,8 +84,6 @@ export class MediaRequestsService {
 		private readonly metadata: ExternalMetadataService,
 		private readonly services: RequestServicesService,
 		private readonly notifications: NotificationService,
-		private readonly companions: CompanionStatusService,
-		private readonly fetcher: FetcherProxyService,
 	) {}
 
 	$onInit(): void {
@@ -104,12 +100,11 @@ export class MediaRequestsService {
 		const rows = await runWithoutRls(() => this.dataSource.getRepository(Setting).find());
 		const settings = parseRequestSettings(new Map(rows.map((row) => [row.key, row.value])));
 		const kinds = await this.services.usableKinds();
-		const fetcherAvailable = (await this.companions.getAvailability().catch(() => ({ fetcher: false }))).fetcher;
 		return {
 			...settings,
-			movies: settings.movies && (kinds.has("radarr") || fetcherAvailable),
-			tv: settings.tv && (kinds.has("sonarr") || fetcherAvailable),
-			music: settings.music && (kinds.has("lidarr") || fetcherAvailable),
+			movies: settings.movies && kinds.has("radarr"),
+			tv: settings.tv && kinds.has("sonarr"),
+			music: settings.music && kinds.has("lidarr"),
 		};
 	}
 
@@ -480,26 +475,7 @@ export class MediaRequestsService {
 			const kind = KIND_OF[request.type];
 			const service = await this.services.resolve(kind, request.serviceId);
 			if (!service) {
-				const fetcherAvailable = (await this.companions.getAvailability().catch(() => ({ fetcher: false }))).fetcher;
-				if (!fetcherAvailable) {
-					throw new ArrError(`No ${kind} server is configured. Add one in the admin dashboard.`);
-				}
-				const fetcherType = request.type === "movie" ? "movie" : request.type === "tv" ? "series" : "music";
-				await this.fetcher.request("POST", "/api/v1/media", {
-					mediaType: fetcherType,
-					title: request.title,
-					year: request.year ?? null,
-					externalIds:
-						request.type === "movie" || request.type === "tv"
-							? { tmdbId: request.externalId }
-							: { musicbrainzId: request.externalId },
-				});
-				void this.fetcher.request("POST", "/api/v1/hunting/run", { mode: "missing", mediaType: fetcherType }).catch(() => {});
-				request.status = "approved";
-				request.error = null;
-				await repository.save(request);
-				await this.notifyRequester(request, "Request approved", `${request.title} was sent to Flixer Fetcher.`);
-				return;
+				throw new ArrError(`No ${kind} server is configured. Add one in the admin dashboard.`);
 			}
 			const client = clientFor(service);
 			const target = targetOf(service, {
