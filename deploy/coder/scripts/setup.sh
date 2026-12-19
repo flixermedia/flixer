@@ -17,7 +17,7 @@ chmod 0755 "$ROOT/flixer-data" "$ROOT/flixer-data/logs"
 mkdir -p "$ROOT/flixer-data/logs/logger"
 sudo chown -R "$(id -u):$(id -g)" "$ROOT/flixer-data/logs/logger"
 chmod 0700 "$ROOT/flixer-data/logs/logger"
-export PATH="$HOME/bin:$PATH"
+export PATH="$HOME/bin:$HOME/.local/bin:$PATH"
 
 for repo in flixer flixer-web flixer-indexer flixer-streamer flixer-updater flixer-docs flixer-cloud flixer-ai; do
   if [ ! -d "$ROOT/$repo/.git" ]; then
@@ -775,6 +775,55 @@ if [ ! -f "$AI_STAMP" ] || [ "$(cat "$AI_STAMP")" != "$AI_HASH" ]; then
   "$AI_VENV/bin/pip" install --upgrade pip
   "$AI_VENV/bin/pip" install -e "$ROOT/flixer-ai"
   printf '%s\n' "$AI_HASH" > "$AI_STAMP"
+fi
+
+# Install Graphify CLI/MCP and Antigravity integration for codebase knowledge-graph navigation.
+if ! command -v uv >/dev/null 2>&1; then
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+fi
+if ! command -v graphify >/dev/null 2>&1 || ! command -v graphify-mcp >/dev/null 2>&1; then
+  uv tool install --with mcp graphifyy || echo "Warning: failed to install graphifyy; continuing." >&2
+fi
+if command -v graphify >/dev/null 2>&1; then
+  if [ ! -f "$ROOT/.agents/rules/graphify.md" ]; then
+    (cd "$ROOT" && graphify antigravity install) || true
+  fi
+  mkdir -p "$HOME/.gemini/antigravity"
+  ROOT="$ROOT" node -e '
+    const fs = require("fs");
+    const path = process.argv[1];
+    let cfg = {};
+    try { cfg = JSON.parse(fs.readFileSync(path, "utf8")); } catch {}
+    cfg.mcpServers = cfg.mcpServers || {};
+    if (!cfg.mcpServers.graphify) {
+      cfg.mcpServers.graphify = {
+        command: process.env.HOME + "/.local/bin/graphify-mcp",
+        args: [process.env.ROOT + "/graphify-out/graph.json"]
+      };
+      fs.writeFileSync(path, JSON.stringify(cfg, null, 2) + "\n");
+    }
+  ' "$HOME/.gemini/antigravity/mcp_config.json" || true
+
+  # Build missing per-repo AST graphs and merge them into the workspace graph without blocking startup.
+  if [ ! -f "$ROOT/graphify-out/graph.json" ]; then
+    (
+      mkdir -p "$ROOT/graphify-out"
+      graphs=()
+      for repo in flixer flixer-web flixer-indexer flixer-streamer flixer-updater flixer-ai flixer-logger flixer-fetcher; do
+        if [ -d "$ROOT/$repo/.git" ]; then
+          if [ ! -f "$ROOT/$repo/graphify-out/graph.json" ]; then
+            (cd "$ROOT/$repo" && graphify update .) >/dev/null 2>&1 || true
+          fi
+          if [ -f "$ROOT/$repo/graphify-out/graph.json" ]; then
+            graphs+=("$ROOT/$repo/graphify-out/graph.json")
+          fi
+        fi
+      done
+      if [ "${#graphs[@]}" -gt 0 ]; then
+        graphify merge-graphs "${graphs[@]}" --out "$ROOT/graphify-out/graph.json" >/dev/null 2>&1 || true
+      fi
+    ) &
+  fi
 fi
 
 # Existing workspaces were built before ping was added to the image.
