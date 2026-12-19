@@ -19,7 +19,7 @@ sudo chown -R "$(id -u):$(id -g)" "$ROOT/flixer-data/logs/logger"
 chmod 0700 "$ROOT/flixer-data/logs/logger"
 export PATH="$HOME/bin:$PATH"
 
-for repo in flixer flixer-web flixer-indexer flixer-streamer flixer-updater flixer-docs flixer-cloud flixer-ai; do
+for repo in flixer flixer-web flixer-indexer flixer-streamer flixer-updater flixer-docs flixer-cloud flixer-ai flixer-fetcher; do
   if [ ! -d "$ROOT/$repo/.git" ]; then
     if [ "$repo" = flixer-cloud ]; then
       git clone "${GIT_BASE_URL}/$repo.git" "$ROOT/$repo" || \
@@ -57,7 +57,7 @@ restore_tracked_modes() {
 
 OWNERSHIP_MARKER="$ROOT/.flixer-repo-ownership-$(id -u)-$(id -g)-v2"
 if [ ! -e "$OWNERSHIP_MARKER" ]; then
-  for repo in flixer flixer-web flixer-indexer flixer-streamer flixer-docs flixer-cloud flixer-ai flixer-logger; do
+  for repo in flixer flixer-web flixer-indexer flixer-streamer flixer-docs flixer-cloud flixer-ai flixer-logger flixer-fetcher; do
     if [ -d "$ROOT/$repo" ]; then
       sudo chown -R "$(id -u):$(id -g)" "$ROOT/$repo"
       if git -C "$ROOT/$repo" rev-parse --git-dir >/dev/null 2>&1; then
@@ -104,6 +104,7 @@ STREAM_MEDIA_ROOT=$ROOT/flixer-data/media
 MEILISEARCH_URL=http://meilisearch:7700
 SMB_MOUNT_SUDO=true
 FLIXER_AI_URL=http://localhost:8094
+FLIXER_FETCHER_URL=http://localhost:8099
 EOF
 fi
 
@@ -138,6 +139,11 @@ if grep -q '^FLIXER_AI_URL=' "$ROOT/flixer/.env"; then
 else
   printf 'FLIXER_AI_URL=http://localhost:8094\n' >> "$ROOT/flixer/.env"
 fi
+if grep -q '^FLIXER_FETCHER_URL=' "$ROOT/flixer/.env"; then
+  sed -i 's|^FLIXER_FETCHER_URL=.*|FLIXER_FETCHER_URL=http://localhost:8099|' "$ROOT/flixer/.env"
+else
+  printf 'FLIXER_FETCHER_URL=http://localhost:8099\n' >> "$ROOT/flixer/.env"
+fi
 if grep -q '^MEILISEARCH_URL=' "$ROOT/flixer/.env"; then
   sed -i 's|^MEILISEARCH_URL=.*|MEILISEARCH_URL=http://meilisearch:7700|' "$ROOT/flixer/.env"
 else
@@ -169,6 +175,20 @@ set_managed_env "$ROOT/flixer-ai/.env" DATA_DIR "$ROOT/flixer-data"
 set_managed_env "$ROOT/flixer-ai/.env" MODELS_DIR "$ROOT/flixer-data/ai/models"
 set_managed_env "$ROOT/flixer-ai/.env" FLIXER_URL http://127.0.0.1:8083
 set_managed_env "$ROOT/flixer-ai/.env" FLIXER_INTERNAL_TOKEN_FILE "$HOME/.flixer-run/app-secret"
+if [ ! -f "$ROOT/flixer-fetcher/.env" ]; then
+  cat > "$ROOT/flixer-fetcher/.env" <<EOF
+PORT=8099
+FLIXER_URL=http://127.0.0.1:8083
+INDEXER_URL=http://127.0.0.1:8092
+DOWNLOAD_DIR=$ROOT/flixer-data/fetcher/downloads
+STAGING_DIR=$ROOT/flixer-data/fetcher/staging
+EOF
+fi
+set_managed_env "$ROOT/flixer-fetcher/.env" PORT 8099
+set_managed_env "$ROOT/flixer-fetcher/.env" FLIXER_URL http://127.0.0.1:8083
+set_managed_env "$ROOT/flixer-fetcher/.env" INDEXER_URL http://127.0.0.1:8092
+set_managed_env "$ROOT/flixer-fetcher/.env" DOWNLOAD_DIR "$ROOT/flixer-data/fetcher/downloads"
+set_managed_env "$ROOT/flixer-fetcher/.env" STAGING_DIR "$ROOT/flixer-data/fetcher/staging"
 if ! grep -q '^UPDATER_URL=' "$ROOT/flixer/.env"; then
   printf 'UPDATER_URL=http://127.0.0.1:8093\n' >> "$ROOT/flixer/.env"
 fi
@@ -755,6 +775,7 @@ install_node() {
 install_node flixer
 install_node flixer-web
 install_node flixer-docs
+install_node flixer-fetcher
 (cd "$ROOT/flixer-indexer" && go mod download)
 (cd "$ROOT/flixer-streamer" && go mod download)
 (cd "$ROOT/flixer-updater" && go mod download)
