@@ -778,6 +778,8 @@ if [ ! -f "$AI_STAMP" ] || [ "$(cat "$AI_STAMP")" != "$AI_HASH" ]; then
 fi
 
 # Install Graphify CLI/MCP and Antigravity integration for codebase knowledge-graph navigation.
+grep -qxF 'graphify-out/' "$HOME/.gitignore_global" 2>/dev/null || echo 'graphify-out/' >> "$HOME/.gitignore_global"
+git config --global core.excludesfile "$HOME/.gitignore_global"
 if ! command -v uv >/dev/null 2>&1; then
   curl -LsSf https://astral.sh/uv/install.sh | sh
 fi
