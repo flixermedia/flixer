@@ -1,12 +1,9 @@
-import { access, constants } from "node:fs/promises";
 import { Controller } from "@tsed/di";
-import { BadRequest } from "@tsed/exceptions";
 import { BodyParams, HeaderParams, PathParams, QueryParams } from "@tsed/platform-params";
 import { Delete, Get, Patch, Post, Security } from "@tsed/schema";
 import { AuthService } from "../auth/authService.js";
 import { CompanionStatusService } from "../companions/companionStatusService.js";
 import { MediaLibrariesService } from "../mediaLibraries/mediaLibrariesService.js";
-import { NetworkSharesService } from "../networkShares/networkSharesService.js";
 import { FetcherProxyService } from "./fetcherProxyService.js";
 
 @Controller("/admin/fetcher")
@@ -17,35 +14,7 @@ export class FetcherAdminController {
 		private readonly fetcher: FetcherProxyService,
 		private readonly companions: CompanionStatusService,
 		private readonly libraries: MediaLibrariesService,
-		private readonly shares: NetworkSharesService,
 	) {}
-
-	private async listLibrariesWithAccess() {
-		const [libs, shares] = await Promise.all([this.libraries.list(), this.shares.list()]);
-		const shareReadOnly = new Map(shares.map((s) => [s.rootId, s.readOnly]));
-
-		return Promise.all(
-			libs.map(async (lib) => {
-				const folders = await Promise.all(
-					lib.folders.map(async (folder) => {
-						let writable = false;
-						let readOnly = shareReadOnly.get(folder.rootId) === true;
-						if (!readOnly && folder.available) {
-							try {
-								await access(folder.location, constants.W_OK);
-								writable = true;
-							} catch {
-								readOnly = true;
-							}
-						}
-						return { ...folder, writable, readOnly };
-					}),
-				);
-				const readOnly = folders.length === 0 || !folders.some((f) => f.writable);
-				return { ...lib, folders, readOnly, writable: !readOnly };
-			}),
-		);
-	}
 
 	@Get("/status")
 	async status(@HeaderParams("authorization") authorization?: string) {
@@ -57,7 +26,7 @@ export class FetcherAdminController {
 	@Get("/libraries")
 	async listFlixerLibraries(@HeaderParams("authorization") authorization?: string) {
 		await this.authService.requireAdmin(authorization);
-		return this.listLibrariesWithAccess();
+		return this.libraries.list();
 	}
 
 	@Get("/media")
@@ -74,24 +43,17 @@ export class FetcherAdminController {
 	) {
 		await this.authService.requireAdmin(authorization);
 		let rootFolderId: string | null = null;
-		const libs = await this.listLibrariesWithAccess();
+		const libs = await this.libraries.list();
 		const typeMap: Record<string, string[]> = {
 			movie: ["movies", "mixed"],
 			series: ["tvshows", "mixed"],
 			music: ["music", "mixed"],
 			book: ["books", "mixed"],
 		};
-		const matchingLibs = libs.filter((l) => (typeMap[body.mediaType] ?? []).includes(l.type));
-		const chosen = body.libraryId ? libs.find((l) => l.id === body.libraryId) : (matchingLibs.find((l) => l.writable) ?? matchingLibs[0]);
-
-		if (chosen?.readOnly) {
-			throw new BadRequest(`Library '${chosen.name}' is read-only and cannot receive fetched media. Select a writable library or enable write access in Libraries.`);
-		}
-		if (!chosen && matchingLibs.length > 0) {
-			throw new BadRequest(`All matching libraries for '${body.mediaType}' are read-only and cannot receive fetched media.`);
-		}
-
-		const folderLocation = chosen?.folders.find((f) => f.writable)?.location;
+		const chosen = body.libraryId
+			? libs.find((l) => l.id === body.libraryId)
+			: libs.find((l) => (typeMap[body.mediaType] ?? []).includes(l.type));
+		const folderLocation = chosen?.folders.find((f) => f.available)?.location ?? chosen?.folders[0]?.location;
 		if (folderLocation) {
 			const existingRoots = await this.fetcher.request<Array<{ id: string; path: string }>>("GET", "/api/v1/settings/root-folders");
 			const match = existingRoots.find((r) => r.path === folderLocation);
