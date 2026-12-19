@@ -12,12 +12,9 @@ export class FetcherProxyService {
 		return url.replace(/\/+$/, "");
 	}
 
-	private getHeaders(hasBody: boolean): Record<string, string> {
+	private getHeaders(): Record<string, string> {
 		const secret = appConfig().get("fetcherSecret") || appConfig().get("appSecret") || "";
-		const headers: Record<string, string> = {};
-		if (hasBody) {
-			headers["Content-Type"] = "application/json";
-		}
+		const headers: Record<string, string> = { "Content-Type": "application/json" };
 		if (secret) {
 			headers["X-Flixer-Secret"] = secret;
 		}
@@ -26,13 +23,12 @@ export class FetcherProxyService {
 
 	async request<T = unknown>(method: string, path: string, body?: unknown): Promise<T> {
 		const target = `${this.getBaseUrl()}${path}`;
-		const hasBody = body !== undefined && method !== "GET" && method !== "HEAD";
 		let response: Response;
 		try {
 			response = await fetch(target, {
 				method,
-				headers: this.getHeaders(hasBody),
-				body: hasBody ? JSON.stringify(body) : undefined,
+				headers: this.getHeaders(),
+				body: body !== undefined && method !== "GET" && method !== "HEAD" ? JSON.stringify(body) : undefined,
 				signal: AbortSignal.timeout(15_000),
 			});
 		} catch (err) {
