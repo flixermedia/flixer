@@ -39,14 +39,14 @@ export class DuplicateSuggestionsService {
 			`
 			WITH candidate_rows AS (
 				SELECT item.library_id, item.type, 'providerId'::text AS kind, provider.key AS provider, provider.value AS provider_id,
-					item.provider_ids->>'tmdb' AS tmdb_id, item.provider_ids->>'tvdb' AS tvdb_id,
+					item.provider_ids->>'tmdb' AS tmdb_id, item.provider_ids->>'tvdb' AS tvdb_id, item.parent_id,
 					item.id, item.title, item.year, item.path
 				FROM media_items item
 				CROSS JOIN LATERAL jsonb_each_text(item.provider_ids) provider
 				WHERE item.is_placeholder = false AND btrim(provider.value) <> '' AND lower(provider.key) <> 'tmdbset'
 				UNION ALL
 				SELECT item.library_id, item.type, 'fileHash'::text AS kind, 'SHA-256'::text AS provider, item.content_hash AS provider_id,
-					NULL::text AS tmdb_id, NULL::text AS tvdb_id,
+					NULL::text AS tmdb_id, NULL::text AS tvdb_id, item.parent_id,
 					item.id, item.title, item.year, item.path
 				FROM media_items item
 				WHERE item.is_placeholder = false AND item.content_hash IS NOT NULL AND btrim(item.content_hash) <> ''
@@ -70,6 +70,12 @@ export class DuplicateSuggestionsService {
 						COUNT(DISTINCT NULLIF(btrim(tmdb_id), '')) > 1
 						OR COUNT(DISTINCT NULLIF(btrim(tvdb_id), '')) > 1
 					)
+				)
+				AND NOT (
+					kind = 'providerId'
+					AND type = 'track'
+					AND lower(provider) = 'musicbrainz'
+					AND COUNT(DISTINCT parent_id) > 1
 				)
 			), total_groups AS (
 				SELECT COUNT(*)::int AS total FROM duplicate_groups
