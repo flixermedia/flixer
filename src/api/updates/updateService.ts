@@ -26,6 +26,7 @@ const COMPONENTS = [
 	{ id: "web", label: "Web", repo: "flixermedia/flixer-web", stableImage: "flixermedia/flixer-web", betaImage: "ghcr.io/flixermedia/flixer-web-dev" },
 	{ id: "streamer", label: "Streamer", repo: "flixermedia/flixer-streamer", stableImage: "flixermedia/flixer-streamer", betaImage: "ghcr.io/flixermedia/flixer-streamer-dev" },
 	{ id: "indexer", label: "Indexer", repo: "flixermedia/flixer-indexer", stableImage: "flixermedia/flixer-indexer", betaImage: "ghcr.io/flixermedia/flixer-indexer-dev" },
+	{ id: "fetcher", label: "Fetcher", repo: "flixermedia/flixer-fetcher", stableImage: "flixermedia/flixer-fetcher", betaImage: "ghcr.io/flixermedia/flixer-fetcher-dev" },
 	{ id: "ai", label: "AI", repo: "flixermedia/flixer-ai", stableImage: "flixermedia/flixer-ai", betaImage: "ghcr.io/flixermedia/flixer-ai-dev" },
 	{ id: "logger", label: "Logger", repo: "flixermedia/flixer-logger", stableImage: "flixermedia/flixer-logger", betaImage: "ghcr.io/flixermedia/flixer-logger-dev" },
 	{ id: "updater", label: "Updater", repo: "flixermedia/flixer-updater", stableImage: "flixermedia/flixer-updater", betaImage: "ghcr.io/flixermedia/flixer-updater-dev" },
@@ -183,7 +184,7 @@ export class UpdateService {
 				installed: current ?? null,
 				latest: newest,
 				reachable: current !== undefined,
-				updateAvailable: isNewer(newest, current, effectiveChannel),
+				updateAvailable: isNewer(newest, current, effectiveChannel) || (component.id === "fetcher" && current === undefined && Boolean(newest)),
 			};
 		});
 		const state = await this.readState();
@@ -356,9 +357,17 @@ export class UpdateService {
 			}
 		};
 		const aiUrl = config.get("aiUrl")?.replace(/\/+$/, "");
+		const fetcherUrl = config.get("fetcherUrl")?.replace(/\/+$/, "");
 		const loggerUrl = (process.env.FLIXER_LOGGER_LOCAL_ENDPOINT?.trim() || (process.env.FLIXER_LOGGER_LOCAL_OWNER_FILE?.trim() ? "http://127.0.0.1:8098" : "")).replace(/\/+$/, "");
-		const [web, streamer, indexer, ai, loggerVersion] = await Promise.all([read(`${webUrl}/version.json`), config.get("streamerInternalUrl") ? read(`${config.get("streamerInternalUrl")!.replace(/\/+$/, "")}/healthz`) : Promise.resolve(undefined), read(`${config.get("indexerUrl")}/healthz`), aiUrl ? read(`${aiUrl}/healthz`) : Promise.resolve(undefined), loggerUrl ? read(`${loggerUrl}/healthz`) : Promise.resolve(undefined)]);
-		return { flixer: runtimeVersion(), ...(web ? { web } : {}), ...(streamer ? { streamer } : {}), ...(indexer ? { indexer } : {}), ...(ai ? { ai } : {}), ...(loggerVersion ? { logger: loggerVersion } : {}), ...(updaterVersion ? { updater: updaterVersion } : {}) };
+		const [web, streamer, indexer, fetcher, ai, loggerVersion] = await Promise.all([
+			read(`${webUrl}/version.json`),
+			config.get("streamerInternalUrl") ? read(`${config.get("streamerInternalUrl")!.replace(/\/+$/, "")}/healthz`) : Promise.resolve(undefined),
+			read(`${config.get("indexerUrl")}/healthz`),
+			fetcherUrl ? read(`${fetcherUrl}/healthz`) : Promise.resolve(undefined),
+			aiUrl ? read(`${aiUrl}/healthz`) : Promise.resolve(undefined),
+			loggerUrl ? read(`${loggerUrl}/healthz`) : Promise.resolve(undefined),
+		]);
+		return { flixer: runtimeVersion(), ...(web ? { web } : {}), ...(streamer ? { streamer } : {}), ...(indexer ? { indexer } : {}), ...(fetcher ? { fetcher } : {}), ...(ai ? { ai } : {}), ...(loggerVersion ? { logger: loggerVersion } : {}), ...(updaterVersion ? { updater: updaterVersion } : {}) };
 	}
 
 	private async latestVersions(force: boolean, channel: UpdateChannel = "stable", mode = "compose"): Promise<Partial<Record<ComponentId, string>>> {

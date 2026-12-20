@@ -116,6 +116,7 @@ services:
             FLIXER_CLOUD_API_URL: ${FLIXER_CLOUD_API_URL:-}
             STREAMER_INTERNAL_URL: http://streamer:8091
             INDEXER_URL: http://indexer:8092
+            FLIXER_FETCHER_URL: http://fetcher:8099
             FLIXER_AI_URL: http://ai:8094
             WEB_INTERNAL_URL: http://web
             UPDATER_URL: http://flixer-updater:8093
@@ -211,6 +212,38 @@ services:
             - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/plugins:/data/plugins:ro
         expose:
             - "8092"
+        restart: unless-stopped
+        init: true
+
+    fetcher:
+        image: ${FETCHER_IMAGE:-flixermedia/flixer-fetcher}:${FETCHER_VERSION:-latest}
+        depends_on:
+            data-init:
+                condition: service_completed_successfully
+            postgres:
+                condition: service_healthy
+        environment:
+            PORT: 8099
+            DATABASE_URL: postgres://flixer:${POSTGRES_PASSWORD:-flixer}@postgres:5432/flixer
+            DATABASE_SCHEMA: fetcher
+            INDEXER_URL: http://indexer:8092
+            FLIXER_URL: http://api:8081
+            APP_SECRET_FILE: /run/flixer-secrets/app-secret
+            DOWNLOAD_DIR: /data/fetcher/downloads
+            STAGING_DIR: /data/fetcher/staging
+        volumes:
+            - ${MEDIA_PATH:-./media}:/media
+            - flixer-secrets:/run/flixer-secrets:ro
+            - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/fetcher:/data/fetcher
+            - ${DATA_DIR:?Set DATA_DIR in .env to the folder for Flixer's data}/mounts:/data/mounts
+        expose:
+            - "8099"
+        healthcheck:
+            test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8099/healthz',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+            interval: 15s
+            timeout: 5s
+            retries: 5
+            start_period: 60s
         restart: unless-stopped
         init: true
 
