@@ -178,15 +178,21 @@ set_managed_env "$ROOT/flixer-ai/.env" FLIXER_INTERNAL_TOKEN_FILE "$HOME/.flixer
 if [ ! -f "$ROOT/flixer-fetcher/.env" ]; then
   cat > "$ROOT/flixer-fetcher/.env" <<EOF
 PORT=8099
+DATABASE_URL=postgres://flixer:flixer@postgres:5432/flixer
+DATABASE_SCHEMA=fetcher
 FLIXER_URL=http://127.0.0.1:8083
 INDEXER_URL=http://127.0.0.1:8092
+FLIXER_INTERNAL_TOKEN_FILE=$HOME/.flixer-run/app-secret
 DOWNLOAD_DIR=$ROOT/flixer-data/fetcher/downloads
 STAGING_DIR=$ROOT/flixer-data/fetcher/staging
 EOF
 fi
 set_managed_env "$ROOT/flixer-fetcher/.env" PORT 8099
+set_managed_env "$ROOT/flixer-fetcher/.env" DATABASE_URL postgres://flixer:flixer@postgres:5432/flixer
+set_managed_env "$ROOT/flixer-fetcher/.env" DATABASE_SCHEMA fetcher
 set_managed_env "$ROOT/flixer-fetcher/.env" FLIXER_URL http://127.0.0.1:8083
 set_managed_env "$ROOT/flixer-fetcher/.env" INDEXER_URL http://127.0.0.1:8092
+set_managed_env "$ROOT/flixer-fetcher/.env" FLIXER_INTERNAL_TOKEN_FILE "$HOME/.flixer-run/app-secret"
 set_managed_env "$ROOT/flixer-fetcher/.env" DOWNLOAD_DIR "$ROOT/flixer-data/fetcher/downloads"
 set_managed_env "$ROOT/flixer-fetcher/.env" STAGING_DIR "$ROOT/flixer-data/fetcher/staging"
 if ! grep -q '^UPDATER_URL=' "$ROOT/flixer/.env"; then

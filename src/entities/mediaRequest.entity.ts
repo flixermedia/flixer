@@ -1,7 +1,7 @@
 import { Column, CreateDateColumn, Entity, Index, PrimaryColumn, UpdateDateColumn } from "typeorm";
 
-export type RequestMediaType = "movie" | "tv" | "music" | "artist";
-export type RequestSource = "tmdb" | "discogs";
+export type RequestMediaType = "movie" | "tv" | "music" | "artist" | "book" | "audiobook";
+export type RequestSource = "tmdb" | "discogs" | "openlibrary";
 export type RequestStatus = "pending" | "approved" | "declined" | "failed" | "available";
 
 /** A user's request for a title that is not in the library yet. */
@@ -17,10 +17,10 @@ export class MediaRequest {
 	@Column({ name: "user_id", type: "uuid" })
 	userId!: string;
 
-	@Column({ type: "varchar", length: 8 })
+	@Column({ type: "varchar", length: 16 })
 	type!: RequestMediaType;
 
-	@Column({ type: "varchar", length: 8 })
+	@Column({ type: "varchar", length: 16 })
 	source!: RequestSource;
 
 	/** The TMDB id, or the Discogs master (or release) id. */

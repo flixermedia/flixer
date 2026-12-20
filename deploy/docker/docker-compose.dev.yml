@@ -213,6 +213,7 @@ services:
             DATABASE_SCHEMA: fetcher
             INDEXER_URL: http://indexer:8092
             FLIXER_URL: http://api:8081
+            FLARESOLVERR_URL: ${FLARESOLVERR_URL:-}
             DOWNLOAD_DIR: /data/fetcher/downloads
             STAGING_DIR: /data/fetcher/staging
         volumes:
@@ -225,6 +226,15 @@ services:
             - "6881:6881/udp"
         restart: unless-stopped
         init: true
+
+    flaresolverr:
+        image: ghcr.io/flaresolverr/flaresolverr:latest
+        profiles: ["flaresolverr"]
+        environment:
+            LOG_LEVEL: info
+        expose:
+            - "8191"
+        restart: unless-stopped
 
     # Bundled database. In the wizard use postgres://flixer:flixer@postgres:5432/flixer (it is pre-filled).
     # Only reachable inside the Compose network; point the wizard at your own server to skip it.

@@ -1,6 +1,6 @@
 import { BadRequest } from "@tsed/exceptions";
 
-export const REQUEST_SETTING_KEYS = ["requests_enabled", "requests_auto_approve", "requests_movies_enabled", "requests_tv_enabled", "requests_music_enabled", "requests_quota_limit", "requests_quota_days", "requests_default_can_request", "requests_notify_admins", "requests_notify_users"] as const;
+export const REQUEST_SETTING_KEYS = ["requests_enabled", "requests_auto_approve", "requests_movies_enabled", "requests_tv_enabled", "requests_music_enabled", "requests_books_enabled", "requests_audiobooks_enabled", "requests_quota_limit", "requests_quota_days", "requests_default_can_request", "requests_notify_admins", "requests_notify_users"] as const;
 
 export interface RequestSettings {
 	enabled: boolean;
@@ -8,6 +8,8 @@ export interface RequestSettings {
 	movies: boolean;
 	tv: boolean;
 	music: boolean;
+	books: boolean;
+	audiobooks: boolean;
 	/** 0 means unlimited. */
 	quotaLimit: number;
 	quotaDays: number;
@@ -33,6 +35,8 @@ export function parseRequestSettings(values: Map<string, unknown>): RequestSetti
 		movies: flag("requests_movies_enabled", true),
 		tv: flag("requests_tv_enabled", true),
 		music: flag("requests_music_enabled", true),
+		books: flag("requests_books_enabled", true),
+		audiobooks: flag("requests_audiobooks_enabled", true),
 		quotaLimit: count("requests_quota_limit", 0),
 		quotaDays: Math.max(1, count("requests_quota_days", 7)),
 		defaultCanRequest: flag("requests_default_can_request", true),

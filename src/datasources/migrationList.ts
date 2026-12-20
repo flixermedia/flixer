@@ -1,5 +1,6 @@
 import { CreateExternalIdentities1798300000021 } from "../migrations/createExternalIdentities1798300000021.js";
 import { FixChatMembersRlsRecursion1798700000001 } from "../migrations/fixChatMembersRlsRecursion1798700000001.js";
+import { AddRequestServiceAllowedLibraries1798800000001 } from "../migrations/addRequestServiceAllowedLibraries1798800000001.js";
 import { CreateRadioPhraseCache1798400000001 } from "../migrations/createRadioPhraseCache1798400000001.js";
 import { CreateRadioStations1798400000002 } from "../migrations/createRadioStations1798400000002.js";
 import { AddRadioStationMode1798500000001 } from "../migrations/addRadioStationMode1798500000001.js";
@@ -266,4 +267,5 @@ export const MIGRATIONS = [
 	AddBookLocator1798600000000,
 	EnableBuddyAndRadioRls1798600000001,
 	FixChatMembersRlsRecursion1798700000001,
+	AddRequestServiceAllowedLibraries1798800000001,
 ];
