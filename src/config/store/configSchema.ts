@@ -87,6 +87,7 @@ export const CONFIG_KEYS = {
 	meilisearchUrl: { key: "meilisearch_url", env: "MEILISEARCH_URL", secret: false, defaultValue: `http://${serviceHost("meilisearch")}:7700`, validate: validateHttpUrl },
 	aiUrl: { key: "ai_url", env: "FLIXER_AI_URL", secret: false, defaultValue: `http://${serviceHost("ai")}:8094`, validate: validateHttpUrl },
 	fetcherUrl: { key: "fetcher_url", env: "FLIXER_FETCHER_URL", secret: false, defaultValue: `http://${serviceHost("fetcher")}:8099`, validate: validateHttpUrl },
+	fetcherSecret: { key: "fetcher_secret", env: "FETCHER_SECRET", secret: true, validate: validateSecret },
 	loggerUrl: { key: "logger_url", env: "FLIXER_LOGGER_URL", secret: false },
 	loggerManageToken: { key: "logger_manage_token", env: "FLIXER_LOGGER_MANAGE_TOKEN", secret: true, validate: validateSecret },
 	loggerManageExpiry: { key: "logger_manage_expiry", env: "FLIXER_LOGGER_MANAGE_EXPIRY", secret: false },
