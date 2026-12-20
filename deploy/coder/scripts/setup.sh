@@ -17,9 +17,9 @@ chmod 0755 "$ROOT/flixer-data" "$ROOT/flixer-data/logs"
 mkdir -p "$ROOT/flixer-data/logs/logger"
 sudo chown -R "$(id -u):$(id -g)" "$ROOT/flixer-data/logs/logger"
 chmod 0700 "$ROOT/flixer-data/logs/logger"
-export PATH="$HOME/bin:$HOME/.local/bin:$PATH"
+export PATH="$HOME/bin:$PATH"
 
-for repo in flixer flixer-web flixer-indexer flixer-streamer flixer-updater flixer-docs flixer-cloud flixer-ai; do
+for repo in flixer flixer-web flixer-indexer flixer-streamer flixer-updater flixer-docs flixer-cloud flixer-ai flixer-fetcher; do
   if [ ! -d "$ROOT/$repo/.git" ]; then
     if [ "$repo" = flixer-cloud ]; then
       git clone "${GIT_BASE_URL}/$repo.git" "$ROOT/$repo" || \
@@ -57,7 +57,7 @@ restore_tracked_modes() {
 
 OWNERSHIP_MARKER="$ROOT/.flixer-repo-ownership-$(id -u)-$(id -g)-v2"
 if [ ! -e "$OWNERSHIP_MARKER" ]; then
-  for repo in flixer flixer-web flixer-indexer flixer-streamer flixer-docs flixer-cloud flixer-ai flixer-logger; do
+  for repo in flixer flixer-web flixer-indexer flixer-streamer flixer-docs flixer-cloud flixer-ai flixer-logger flixer-fetcher; do
     if [ -d "$ROOT/$repo" ]; then
       sudo chown -R "$(id -u):$(id -g)" "$ROOT/$repo"
       if git -C "$ROOT/$repo" rev-parse --git-dir >/dev/null 2>&1; then
@@ -104,6 +104,7 @@ STREAM_MEDIA_ROOT=$ROOT/flixer-data/media
 MEILISEARCH_URL=http://meilisearch:7700
 SMB_MOUNT_SUDO=true
 FLIXER_AI_URL=http://localhost:8094
+FLIXER_FETCHER_URL=http://localhost:8099
 EOF
 fi
 
@@ -138,6 +139,11 @@ if grep -q '^FLIXER_AI_URL=' "$ROOT/flixer/.env"; then
 else
   printf 'FLIXER_AI_URL=http://localhost:8094\n' >> "$ROOT/flixer/.env"
 fi
+if grep -q '^FLIXER_FETCHER_URL=' "$ROOT/flixer/.env"; then
+  sed -i 's|^FLIXER_FETCHER_URL=.*|FLIXER_FETCHER_URL=http://localhost:8099|' "$ROOT/flixer/.env"
+else
+  printf 'FLIXER_FETCHER_URL=http://localhost:8099\n' >> "$ROOT/flixer/.env"
+fi
 if grep -q '^MEILISEARCH_URL=' "$ROOT/flixer/.env"; then
   sed -i 's|^MEILISEARCH_URL=.*|MEILISEARCH_URL=http://meilisearch:7700|' "$ROOT/flixer/.env"
 else
@@ -169,6 +175,26 @@ set_managed_env "$ROOT/flixer-ai/.env" DATA_DIR "$ROOT/flixer-data"
 set_managed_env "$ROOT/flixer-ai/.env" MODELS_DIR "$ROOT/flixer-data/ai/models"
 set_managed_env "$ROOT/flixer-ai/.env" FLIXER_URL http://127.0.0.1:8083
 set_managed_env "$ROOT/flixer-ai/.env" FLIXER_INTERNAL_TOKEN_FILE "$HOME/.flixer-run/app-secret"
+if [ ! -f "$ROOT/flixer-fetcher/.env" ]; then
+  cat > "$ROOT/flixer-fetcher/.env" <<EOF
+PORT=8099
+DATABASE_URL=postgres://flixer:flixer@postgres:5432/flixer
+DATABASE_SCHEMA=fetcher
+FLIXER_URL=http://127.0.0.1:8083
+INDEXER_URL=http://127.0.0.1:8092
+FLIXER_INTERNAL_TOKEN_FILE=$HOME/.flixer-run/app-secret
+DOWNLOAD_DIR=$ROOT/flixer-data/fetcher/downloads
+STAGING_DIR=$ROOT/flixer-data/fetcher/staging
+EOF
+fi
+set_managed_env "$ROOT/flixer-fetcher/.env" PORT 8099
+set_managed_env "$ROOT/flixer-fetcher/.env" DATABASE_URL postgres://flixer:flixer@postgres:5432/flixer
+set_managed_env "$ROOT/flixer-fetcher/.env" DATABASE_SCHEMA fetcher
+set_managed_env "$ROOT/flixer-fetcher/.env" FLIXER_URL http://127.0.0.1:8083
+set_managed_env "$ROOT/flixer-fetcher/.env" INDEXER_URL http://127.0.0.1:8092
+set_managed_env "$ROOT/flixer-fetcher/.env" FLIXER_INTERNAL_TOKEN_FILE "$HOME/.flixer-run/app-secret"
+set_managed_env "$ROOT/flixer-fetcher/.env" DOWNLOAD_DIR "$ROOT/flixer-data/fetcher/downloads"
+set_managed_env "$ROOT/flixer-fetcher/.env" STAGING_DIR "$ROOT/flixer-data/fetcher/staging"
 if ! grep -q '^UPDATER_URL=' "$ROOT/flixer/.env"; then
   printf 'UPDATER_URL=http://127.0.0.1:8093\n' >> "$ROOT/flixer/.env"
 fi
@@ -182,7 +208,7 @@ RUN="$HOME/.flixer-run"
 RUN_LOGS="$RUN/logs"
 RUN_PIDS="$RUN/pids"
 mkdir -p "$RUN" "$RUN_LOGS" "$RUN_PIDS"
-SERVICES="logger api streamer indexer ai updater web"
+SERVICES="logger api streamer indexer ai fetcher updater web"
 
 command_for() {
   case "$1" in
@@ -191,6 +217,7 @@ command_for() {
     streamer) echo "$ROOT/flixer-streamer|go run ./cmd/flixer-streamer" ;;
     indexer) echo "$ROOT/flixer-indexer|go run ./cmd/flixer-indexer" ;;
     ai) echo "$ROOT/flixer-ai|$ROOT/flixer-ai/.venv/bin/uvicorn flixer_ai.main:app --host 127.0.0.1 --port 8094" ;;
+    fetcher) echo "$ROOT/flixer-fetcher|npm start" ;;
     updater) echo "$ROOT/flixer-updater|go run ./cmd/flixer-updater" ;;
     web) echo "$ROOT/flixer-web|npm run dev -- --port 5175" ;;
   esac
@@ -203,6 +230,7 @@ match_for() {
     streamer) echo 'go run|go-build|flixer-streamer' ;;
     indexer) echo 'go run|go-build|flixer-indexer' ;;
     ai) echo 'uvicorn flixer_ai.main:app|python.*flixer_ai.main' ;;
+    fetcher) echo 'flixer-fetcher|tsx watch src/index.ts' ;;
     updater) echo 'go run|go-build|flixer-updater' ;;
     web) echo 'npm run dev.*5175|vite.*5175' ;;
   esac
@@ -215,6 +243,7 @@ port_for() {
     streamer) echo 8091 ;;
     indexer) echo 8092 ;;
     ai) echo 8094 ;;
+    fetcher) echo 8099 ;;
     updater) echo 8093 ;;
     web) echo 5175 ;;
   esac
@@ -226,6 +255,7 @@ health_url_for() {
     api) echo "http://127.0.0.1:8083/healthz" ;;
     updater) echo "http://127.0.0.1:8093/healthz" ;;
     ai) echo "http://127.0.0.1:8094/healthz" ;;
+    fetcher) echo "http://127.0.0.1:8099/healthz" ;;
     web) echo "http://127.0.0.1:5175/" ;;
     *) echo "" ;;
   esac
@@ -751,6 +781,7 @@ install_node() {
 install_node flixer
 install_node flixer-web
 install_node flixer-docs
+install_node flixer-fetcher
 (cd "$ROOT/flixer-indexer" && go mod download)
 (cd "$ROOT/flixer-streamer" && go mod download)
 (cd "$ROOT/flixer-updater" && go mod download)
@@ -775,57 +806,6 @@ if [ ! -f "$AI_STAMP" ] || [ "$(cat "$AI_STAMP")" != "$AI_HASH" ]; then
   "$AI_VENV/bin/pip" install --upgrade pip
   "$AI_VENV/bin/pip" install -e "$ROOT/flixer-ai"
   printf '%s\n' "$AI_HASH" > "$AI_STAMP"
-fi
-
-# Install Graphify CLI/MCP and Antigravity integration for codebase knowledge-graph navigation.
-grep -qxF 'graphify-out/' "$HOME/.gitignore_global" 2>/dev/null || echo 'graphify-out/' >> "$HOME/.gitignore_global"
-git config --global core.excludesfile "$HOME/.gitignore_global"
-if ! command -v uv >/dev/null 2>&1; then
-  curl -LsSf https://astral.sh/uv/install.sh | sh
-fi
-if ! command -v graphify >/dev/null 2>&1 || ! command -v graphify-mcp >/dev/null 2>&1; then
-  uv tool install --with mcp graphifyy || echo "Warning: failed to install graphifyy; continuing." >&2
-fi
-if command -v graphify >/dev/null 2>&1; then
-  if [ ! -f "$ROOT/.agents/rules/graphify.md" ]; then
-    (cd "$ROOT" && graphify antigravity install) || true
-  fi
-  mkdir -p "$HOME/.gemini/antigravity"
-  ROOT="$ROOT" node -e '
-    const fs = require("fs");
-    const path = process.argv[1];
-    let cfg = {};
-    try { cfg = JSON.parse(fs.readFileSync(path, "utf8")); } catch {}
-    cfg.mcpServers = cfg.mcpServers || {};
-    if (!cfg.mcpServers.graphify) {
-      cfg.mcpServers.graphify = {
-        command: process.env.HOME + "/.local/bin/graphify-mcp",
-        args: [process.env.ROOT + "/graphify-out/graph.json"]
-      };
-      fs.writeFileSync(path, JSON.stringify(cfg, null, 2) + "\n");
-    }
-  ' "$HOME/.gemini/antigravity/mcp_config.json" || true
-
-  # Build missing per-repo AST graphs and merge them into the workspace graph without blocking startup.
-  if [ ! -f "$ROOT/graphify-out/graph.json" ]; then
-    (
-      mkdir -p "$ROOT/graphify-out"
-      graphs=()
-      for repo in flixer flixer-web flixer-indexer flixer-streamer flixer-updater flixer-ai flixer-logger flixer-fetcher; do
-        if [ -d "$ROOT/$repo/.git" ]; then
-          if [ ! -f "$ROOT/$repo/graphify-out/graph.json" ]; then
-            (cd "$ROOT/$repo" && graphify update .) >/dev/null 2>&1 || true
-          fi
-          if [ -f "$ROOT/$repo/graphify-out/graph.json" ]; then
-            graphs+=("$ROOT/$repo/graphify-out/graph.json")
-          fi
-        fi
-      done
-      if [ "${#graphs[@]}" -gt 0 ]; then
-        graphify merge-graphs "${graphs[@]}" --out "$ROOT/graphify-out/graph.json" >/dev/null 2>&1 || true
-      fi
-    ) &
-  fi
 fi
 
 # Existing workspaces were built before ping was added to the image.

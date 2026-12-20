@@ -84,7 +84,7 @@ export class RequestsController {
 	@Get("/details/:type/:id")
 	async details(@PathParams("type") type: string, @PathParams("id") id: string, @HeaderParams("authorization") authorization?: string) {
 		const user = await this.authService.getAuthenticatedUser(authorization);
-		if (type !== "movie" && type !== "tv" && type !== "music" && type !== "artist" && type !== "collection") {
+		if (type !== "movie" && type !== "tv" && type !== "music" && type !== "artist" && type !== "collection" && type !== "book" && type !== "audiobook") {
 			throw new NotFound("Unknown media type.");
 		}
 		return this.requests.details(user, type, id);

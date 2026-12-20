@@ -54,16 +54,21 @@ export const CreateMediaRequestType = {
     movie: 'movie',
     tv: 'tv',
     music: 'music',
+    artist: 'artist',
+    book: 'book',
+    audiobook: 'audiobook',
 };
 export const TestServiceInputKind = {
     sonarr: 'sonarr',
     radarr: 'radarr',
     lidarr: 'lidarr',
+    fetcher: 'fetcher',
 };
 export const RequestServiceInputKind = {
     sonarr: 'sonarr',
     radarr: 'radarr',
     lidarr: 'lidarr',
+    fetcher: 'fetcher',
 };
 export const CreateNetworkShareRequestProtocol = {
     smb: 'smb',

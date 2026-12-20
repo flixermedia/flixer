@@ -12,6 +12,8 @@ import { UserAccessPolicy } from "../../entities/userAccessPolicy.entity.js";
 import { Setting } from "../../entities/setting.entity.js";
 import { User } from "../../entities/user.entity.js";
 import type { PublicUser } from "../auth/authService.js";
+import { CompanionStatusService } from "../companions/companionStatusService.js";
+import { FetcherProxyService } from "../fetcher/fetcherProxyService.js";
 import { NotificationService } from "../notifications/notificationService.js";
 import { ArrError } from "./arrClient.js";
 import { type DiscoverSection, type ExternalCardType, type ExternalMediaCard, type ExternalMediaDetail, normalizeTitle } from "./externalMetadata.js";
@@ -22,7 +24,7 @@ import { type RequestSettings, parseRequestSettings, MAX_QUOTA_DAYS, MAX_QUOTA_L
 import { RequestServicesService, clientFor, targetOf } from "./requestServicesService.js";
 import { cachedImageUrl } from "./tmdbImageCache.js";
 
-const KIND_OF: Record<RequestMediaType, RequestServiceKind> = { movie: "radarr", tv: "sonarr", music: "lidarr", artist: "lidarr" };
+const KIND_OF: Record<RequestMediaType, RequestServiceKind> = { movie: "radarr", tv: "sonarr", music: "lidarr", artist: "lidarr", book: "fetcher", audiobook: "fetcher" };
 const ALL_STATUSES: RequestStatus[] = ["pending", "approved", "declined", "failed", "available"];
 const MAX_PAGE = 100;
 const SYNC_INTERVAL_MS = 5 * 60_000;
@@ -51,6 +53,8 @@ export interface RequestsConfig {
 	movies: boolean;
 	tv: boolean;
 	music: boolean;
+	books: boolean;
+	audiobooks: boolean;
 	canRequest: boolean;
 	autoApprove: boolean;
 	isAdmin: boolean;
@@ -84,6 +88,8 @@ export class MediaRequestsService {
 		private readonly metadata: ExternalMetadataService,
 		private readonly services: RequestServicesService,
 		private readonly notifications: NotificationService,
+		private readonly companions: CompanionStatusService,
+		private readonly fetcher: FetcherProxyService,
 	) {}
 
 	$onInit(): void {
@@ -95,16 +101,21 @@ export class MediaRequestsService {
 		clearInterval(this.syncTimer);
 	}
 
-	/** The settings, with each media type switched off when no Sonarr, Radarr or Lidarr server is set up to fulfil it. */
+	/** The settings, with each media type switched off when no Sonarr, Radarr, Lidarr or Flixer Fetcher server is set up to fulfil it. */
 	async settings(): Promise<RequestSettings> {
 		const rows = await runWithoutRls(() => this.dataSource.getRepository(Setting).find());
 		const settings = parseRequestSettings(new Map(rows.map((row) => [row.key, row.value])));
 		const kinds = await this.services.usableKinds();
+		const fetcherAvailable =
+			(await this.companions.getAvailability().catch(() => ({ fetcher: false }))).fetcher &&
+			(await this.services.isFetcherEnabled());
 		return {
 			...settings,
-			movies: settings.movies && kinds.has("radarr"),
-			tv: settings.tv && kinds.has("sonarr"),
-			music: settings.music && kinds.has("lidarr"),
+			movies: settings.movies && (kinds.has("radarr") || fetcherAvailable),
+			tv: settings.tv && (kinds.has("sonarr") || fetcherAvailable),
+			music: settings.music && (kinds.has("lidarr") || fetcherAvailable),
+			books: settings.books && fetcherAvailable,
+			audiobooks: settings.audiobooks && fetcherAvailable,
 		};
 	}
 
@@ -136,6 +147,8 @@ export class MediaRequestsService {
 			movies: settings.movies,
 			tv: settings.tv,
 			music: settings.music,
+			books: settings.books,
+			audiobooks: settings.audiobooks,
 			canRequest: settings.enabled && access.canRequest,
 			autoApprove: access.autoApprove,
 			isAdmin: user.role === "admin",
@@ -170,25 +183,44 @@ export class MediaRequestsService {
 		if (!settings.enabled || !access.canRequest || term.length < 2) {
 			return [];
 		}
-		const kind = type === "movie" || type === "tv" || type === "music" ? type : undefined;
+		const kind =
+			type === "movie" || type === "tv" || type === "music" || type === "book" || type === "audiobook"
+				? type
+				: undefined;
 		const cards = await this.metadata.search(term, kind, {
 			movie: settings.movies,
 			tv: settings.tv,
 			music: settings.music,
+			book: settings.books,
+			audiobook: settings.audiobooks,
 		});
 		return this.annotate(cards, true);
 	}
 
 	async discover(user: PublicUser, section: DiscoverSection): Promise<ExternalMediaCard[]> {
 		const { settings } = await this.requireRequester(user);
-		const wanted = (card: ExternalMediaCard) => settings[card.type === "movie" || card.type === "collection" ? "movies" : card.type === "artist" ? "music" : card.type];
+		const wanted = (card: ExternalMediaCard) =>
+			settings[
+				card.type === "movie" || card.type === "collection"
+					? "movies"
+					: card.type === "artist"
+						? "music"
+						: card.type === "book"
+							? "books"
+							: card.type === "audiobook"
+								? "audiobooks"
+								: card.type
+			];
 		const cards = (await this.metadata.discover(section)).filter(wanted);
 		return this.annotate(cards, true);
 	}
 
 	/** Adds each card's request status and, when asked, drops the ones that are already in the library. */
 	private async annotate(cards: ExternalMediaCard[], dropLibrary: boolean): Promise<ExternalMediaCard[]> {
-		const requestable = cards.filter((card): card is ExternalMediaCard & { type: RequestMediaType } => card.type === "movie" || card.type === "tv" || card.type === "music");
+		const requestable = cards.filter(
+			(card): card is ExternalMediaCard & { type: RequestMediaType } =>
+				card.type === "movie" || card.type === "tv" || card.type === "music" || card.type === "book" || card.type === "audiobook",
+		);
 		if (requestable.length === 0) {
 			return cards;
 		}
@@ -225,7 +257,8 @@ export class MediaRequestsService {
 	private async libraryMatches(cards: Array<{ type: RequestMediaType; id: string; title: string; year: number | null; source: ExternalMediaCard["source"] }>): Promise<Map<string, string>> {
 		const matches = new Map<string, string>();
 		const repository = this.dataSource.getRepository(MediaItem);
-		const libraryType = (type: RequestMediaType) => (type === "movie" ? "movie" : type === "tv" ? "series" : type === "artist" ? "artist" : "album");
+		const libraryType = (type: RequestMediaType) =>
+			type === "movie" ? "movie" : type === "tv" ? "series" : type === "artist" ? "artist" : type === "book" || type === "audiobook" ? "book" : "album";
 
 		const keys = cards.map((card) => `${card.source}:${card.id}`);
 		const keyed = await repository.find({
@@ -268,7 +301,16 @@ export class MediaRequestsService {
 
 	async details(user: PublicUser, type: ExternalCardType, id: string): Promise<ExternalMediaDetail & { requests: MediaRequestView[]; libraryItemId: string | null }> {
 		const { settings } = await this.requireRequester(user);
-		const settingKey = type === "movie" || type === "collection" ? "movies" : type === "artist" ? "music" : type;
+		const settingKey =
+			type === "movie" || type === "collection"
+				? "movies"
+				: type === "artist"
+					? "music"
+					: type === "book"
+						? "books"
+						: type === "audiobook"
+							? "audiobooks"
+							: type;
 		if (!settings[settingKey]) {
 			throw new NotFound("This kind of request is not available.");
 		}
@@ -305,7 +347,17 @@ export class MediaRequestsService {
 
 	async create(user: PublicUser, body: CreateMediaRequest): Promise<MediaRequestView> {
 		const { settings, access } = await this.requireRequester(user);
-		if (!settings[body.type === "movie" ? "movies" : body.type === "artist" ? "music" : body.type]) {
+		const settingKey =
+			body.type === "movie"
+				? "movies"
+				: body.type === "artist"
+					? "music"
+					: body.type === "book"
+						? "books"
+						: body.type === "audiobook"
+							? "audiobooks"
+							: body.type;
+		if (!settings[settingKey]) {
 			throw new Forbidden("This kind of request is turned off.");
 		}
 		if (access.quotaLimit !== null) {
@@ -457,6 +509,23 @@ export class MediaRequestsService {
 			throw new Forbidden("You can only cancel your own pending requests.");
 		}
 		await this.dataSource.getRepository(MediaRequest).remove(request);
+		try {
+			const fetcherAvailable = (await this.companions.getAvailability().catch(() => ({ fetcher: false }))).fetcher;
+			if (fetcherAvailable) {
+				const tracked = await this.fetcher.request<Array<{ id: string; requestId?: string | null; externalIds?: { tmdbId?: string | number; musicbrainzId?: string } }>>("GET", "/api/v1/media");
+				const match = tracked.find(
+					(m) =>
+						m.requestId === request.id ||
+						String(m.externalIds?.tmdbId ?? "") === request.externalId ||
+						String(m.externalIds?.musicbrainzId ?? "") === request.externalId,
+				);
+				if (match) {
+					await this.fetcher.request("DELETE", `/api/v1/media/${encodeURIComponent(match.id)}`);
+				}
+			}
+		} catch {
+			// Best-effort cleanup in Flixer Fetcher; never block request removal.
+		}
 	}
 
 	private async find(id: string): Promise<MediaRequest> {
@@ -473,9 +542,88 @@ export class MediaRequestsService {
 		request.processedBy = processedBy;
 		try {
 			const kind = KIND_OF[request.type];
-			const service = await this.services.resolve(kind, request.serviceId);
+			const service = kind === "fetcher" ? null : await this.services.resolve(kind, request.serviceId);
 			if (!service) {
-				throw new ArrError(`No ${kind} server is configured. Add one in the admin dashboard.`);
+				const fetcherAvailable =
+					(await this.companions.getAvailability().catch(() => ({ fetcher: false }))).fetcher &&
+					(await this.services.isFetcherEnabled());
+				if (!fetcherAvailable) {
+					throw new ArrError(`No ${kind} server is configured. Add one in the admin dashboard.`);
+				}
+				const fetcherType =
+					request.type === "movie"
+						? "movie"
+						: request.type === "tv"
+							? "series"
+							: request.type === "book" || request.type === "audiobook"
+								? "book"
+								: "music";
+				const fetcherService = await this.services.getDefaultFetcher();
+				const requester = await this.dataSource.getRepository(User).findOneBy({ id: request.userId });
+				const rootFolderId = await this.fetcher.resolveRootFolderId(fetcherType);
+
+				let mediaTitle = request.title;
+				let episodes: Array<{ seasonNumber: number; episodeNumber: number; title: string; airDate?: string | null; monitored?: boolean }> | undefined;
+				let albums: Array<{ title: string; releaseDate?: string | null; monitored?: boolean; tracks?: Array<{ trackNumber: number; title: string; monitored?: boolean }> }> | undefined;
+				let books: Array<{ title: string; openlibraryId?: string | null; releaseDate?: string | null; isAudiobook?: boolean; monitored?: boolean }> | undefined;
+
+				if (fetcherType === "series") {
+					let seasons = request.seasons ?? [];
+					if (seasons.length === 0) {
+						const tvDetail = await this.metadata.details("tv", request.externalId).catch(() => null);
+						seasons = (tvDetail?.seasons ?? []).map((s) => s.number);
+					}
+					const epLists = await Promise.all(seasons.map((s) => this.metadata.tvSeasonEpisodes(request.externalId, s)));
+					episodes = epLists.flat().map((ep) => ({ ...ep, monitored: true }));
+				} else if (fetcherType === "music") {
+					const albumDetail = await this.metadata.details("music", request.externalId).catch(() => null);
+					mediaTitle = albumDetail?.artist || request.artist || request.title;
+					albums = [
+						{
+							title: request.title,
+							releaseDate: request.year ? String(request.year) : null,
+							monitored: true,
+							tracks: (albumDetail?.tracklist ?? []).map((title, idx) => ({ trackNumber: idx + 1, title, monitored: true })),
+						},
+					];
+				} else if (fetcherType === "book") {
+					mediaTitle = request.artist || request.title;
+					books = [
+						{
+							title: request.title,
+							openlibraryId: request.externalId,
+							releaseDate: request.year ? String(request.year) : null,
+							isAudiobook: request.type === "audiobook",
+							monitored: true,
+						},
+					];
+				}
+
+				await this.fetcher.request("POST", "/api/v1/media", {
+					mediaType: fetcherType,
+					title: mediaTitle,
+					year: request.year ?? null,
+					rootFolderId,
+					requestId: request.id,
+					requestedByUserId: request.userId,
+					requestedByName: requester?.displayName || requester?.username || null,
+					externalIds:
+						request.type === "movie" || request.type === "tv"
+							? { tmdbId: request.externalId }
+							: request.type === "book" || request.type === "audiobook"
+								? { openlibraryId: request.externalId }
+								: { musicbrainzId: request.externalId },
+					episodes,
+					albums,
+					books,
+				});
+				void this.fetcher.request("POST", "/api/v1/hunting/run", { mode: "missing", mediaType: fetcherType }).catch(() => {});
+				request.serviceId = fetcherService?.id ?? request.serviceId;
+				request.status = "approved";
+				request.error = null;
+				await repository.save(request);
+				await this.notifyRequester(request, "Request approved", `${request.title} was sent to Flixer Fetcher.`);
+				return;
 			}
 			const client = clientFor(service);
 			const target = targetOf(service, {

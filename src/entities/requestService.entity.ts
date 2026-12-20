@@ -1,9 +1,9 @@
 import { Column, CreateDateColumn, Entity, PrimaryColumn } from "typeorm";
 
-export const REQUEST_SERVICE_KINDS = ["sonarr", "radarr", "lidarr"] as const;
+export const REQUEST_SERVICE_KINDS = ["sonarr", "radarr", "lidarr", "fetcher"] as const;
 export type RequestServiceKind = (typeof REQUEST_SERVICE_KINDS)[number];
 
-/** A Sonarr, Radarr or Lidarr instance that approved requests are sent to. */
+/** A Sonarr, Radarr, Lidarr or Flixer Fetcher instance that approved requests are sent to. */
 @Entity("request_services")
 export class RequestService {
 
@@ -32,6 +32,10 @@ export class RequestService {
 	/** The Flixer library this server fills; requests are only sent to servers linked to a library. */
 	@Column({ name: "library_id", type: "uuid", nullable: true })
 	libraryId!: string | null;
+
+	/** Optional allowlist of Flixer library IDs for Flixer Fetcher (null/empty = all writable libraries). */
+	@Column({ name: "allowed_library_ids", type: "jsonb", nullable: true })
+	allowedLibraryIds!: string[] | null;
 
 	@Column({ name: "root_folder", type: "text" })
 	rootFolder!: string;

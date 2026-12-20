@@ -5,7 +5,7 @@ import type { RequestServiceKind } from "../../entities/requestService.entity.js
 export class CreateMediaRequest {
 
 	@Required()
-	@Enum("movie", "tv", "music", "artist")
+	@Enum("movie", "tv", "music", "artist", "book", "audiobook")
 	type!: RequestMediaType;
 
 	@Required()
@@ -55,7 +55,7 @@ export class DeclineRequestBody {
 export class RequestServiceInput {
 
 	@Required()
-	@Enum("sonarr", "radarr", "lidarr")
+	@Enum("sonarr", "radarr", "lidarr", "fetcher")
 	kind!: RequestServiceKind;
 
 	@Required()
@@ -77,18 +77,25 @@ export class RequestServiceInput {
 	@Property()
 	enabled?: boolean;
 
-	/** The Flixer library this server fills. */
-	@Required()
+	/** The Flixer library this server fills (unused for Flixer Fetcher). */
+	@Property()
+	@Nullable(String)
 	@MaxLength(36)
-	libraryId!: string;
+	libraryId?: string | null;
 
-	@Required()
+	/** Optional allowlist of Flixer library IDs for Flixer Fetcher. */
+	@CollectionOf(String)
+	@Nullable(Array)
+	@MaxItems(100)
+	allowedLibraryIds?: string[] | null;
+
+	@Property()
 	@MaxLength(500)
-	rootFolder!: string;
+	rootFolder?: string;
 
-	@Required()
+	@Property()
 	@Integer()
-	qualityProfileId!: number;
+	qualityProfileId?: number;
 
 	@Integer()
 	@Nullable(Number)
@@ -114,7 +121,7 @@ export class RequestServiceInput {
 export class TestServiceInput {
 
 	@Required()
-	@Enum("sonarr", "radarr", "lidarr")
+	@Enum("sonarr", "radarr", "lidarr", "fetcher")
 	kind!: RequestServiceKind;
 
 	@Required()

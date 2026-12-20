@@ -892,13 +892,16 @@
             "enum": [
               "movie",
               "tv",
-              "music"
+              "music",
+              "artist",
+              "book",
+              "audiobook"
             ],
             "minLength": 1
           },
           "externalId": {
             "type": "string",
-            "maxLength": 12,
+            "maxLength": 64,
             "minLength": 1
           },
           "seasons": {
@@ -963,7 +966,8 @@
             "enum": [
               "sonarr",
               "radarr",
-              "lidarr"
+              "lidarr",
+              "fetcher"
             ],
             "minLength": 1
           },
@@ -994,7 +998,8 @@
             "enum": [
               "sonarr",
               "radarr",
-              "lidarr"
+              "lidarr",
+              "fetcher"
             ],
             "minLength": 1
           },
@@ -1019,14 +1024,15 @@
             "type": "boolean"
           },
           "libraryId": {
-            "type": "string",
-            "maxLength": 36,
-            "minLength": 1
+            "type": [
+              "null",
+              "string"
+            ],
+            "maxLength": 36
           },
           "rootFolder": {
             "type": "string",
-            "maxLength": 500,
-            "minLength": 1
+            "maxLength": 500
           },
           "qualityProfileId": {
             "type": "integer",
@@ -1067,10 +1073,7 @@
         "required": [
           "kind",
           "name",
-          "url",
-          "libraryId",
-          "rootFolder",
-          "qualityProfileId"
+          "url"
         ]
       },
       "RequestUserLimitInput": {
@@ -5624,6 +5627,12 @@
           },
           "discogsConfigured": {
             "type": "boolean"
+          },
+          "books": {
+            "type": "boolean"
+          },
+          "audiobooks": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -5631,6 +5640,8 @@
           "movies",
           "tv",
           "music",
+          "books",
+          "audiobooks",
           "canRequest",
           "autoApprove",
           "isAdmin",
@@ -6225,6 +6236,10 @@
               {
                 "type": "string",
                 "const": "lidarr"
+              },
+              {
+                "type": "string",
+                "const": "fetcher"
               }
             ]
           },

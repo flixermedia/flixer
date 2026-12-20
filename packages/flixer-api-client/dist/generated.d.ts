@@ -478,13 +478,16 @@ export declare const CreateMediaRequestType: {
     readonly movie: 'movie';
     readonly tv: 'tv';
     readonly music: 'music';
+    readonly artist: 'artist';
+    readonly book: 'book';
+    readonly audiobook: 'audiobook';
 };
 export interface CreateMediaRequest {
     /** @minLength 1 */
     type: CreateMediaRequestType;
     /**
        * @minLength 1
-       * @maxLength 12
+       * @maxLength 64
        */
     externalId: string;
     /** @maxItems 200 */
@@ -517,6 +520,7 @@ export declare const TestServiceInputKind: {
     readonly sonarr: 'sonarr';
     readonly radarr: 'radarr';
     readonly lidarr: 'lidarr';
+    readonly fetcher: 'fetcher';
 };
 export interface TestServiceInput {
     /** @minLength 1 */
@@ -539,6 +543,7 @@ export declare const RequestServiceInputKind: {
     readonly sonarr: 'sonarr';
     readonly radarr: 'radarr';
     readonly lidarr: 'lidarr';
+    readonly fetcher: 'fetcher';
 };
 export interface RequestServiceInput {
     /** @minLength 1 */
@@ -558,16 +563,13 @@ export interface RequestServiceInput {
     isDefault?: boolean;
     enabled?: boolean;
     /**
-       * @minLength 1
        * @maxLength 36
+       * @nullable
        */
-    libraryId: string;
-    /**
-       * @minLength 1
-       * @maxLength 500
-       */
-    rootFolder: string;
-    qualityProfileId: number;
+    libraryId?: string | null;
+    /** @maxLength 500 */
+    rootFolder?: string;
+    qualityProfileId?: number;
     /** @nullable */
     metadataProfileId?: number | null;
     /** @nullable */
@@ -1933,6 +1935,8 @@ export interface ApiRequestsMediaRequestsServiceRequestsConfig {
     quota: ApiRequestsMediaRequestsServiceRequestsConfigQuota;
     tmdbConfigured: boolean;
     discogsConfigured: boolean;
+    books: boolean;
+    audiobooks: boolean;
 }
 export interface ApiRequestsExternalMetadataExternalMediaCard {
     source: 'tmdb' | 'discogs';
@@ -1999,7 +2003,7 @@ export interface ApiRequestsRequestWebhookServiceRequestWebhookCredentials {
 }
 export interface ApiRequestsRequestServicesServiceRequestServiceView {
     id: string;
-    kind: 'sonarr' | 'radarr' | 'lidarr';
+    kind: 'sonarr' | 'radarr' | 'lidarr' | 'fetcher';
     name: string;
     url: string;
     hasKey: boolean;

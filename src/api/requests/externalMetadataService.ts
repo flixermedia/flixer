@@ -201,9 +201,13 @@ export class ExternalMetadataService {
 		};
 	}
 
-	async search(query: string, type?: RequestMediaType, enabled: Record<"movie" | "tv" | "music", boolean> = { movie: true, tv: true, music: true }): Promise<ExternalMediaCard[]> {
+	async search(
+		query: string,
+		type?: RequestMediaType,
+		enabled: Record<"movie" | "tv" | "music" | "book" | "audiobook", boolean> = { movie: true, tv: true, music: true, book: true, audiobook: true },
+	): Promise<ExternalMediaCard[]> {
 		const config = await this.isConfigured();
-		const wanted = (kind: "movie" | "tv" | "music") => (!type || type === kind) && enabled[kind];
+		const wanted = (kind: "movie" | "tv" | "music" | "book" | "audiobook") => (!type || type === kind) && enabled[kind];
 		const jobs: Array<Promise<ExternalMediaCard[]>> = [];
 
 		if (config.tmdb && (wanted("movie") || wanted("tv"))) {
@@ -241,6 +245,11 @@ export class ExternalMetadataService {
 					return unified;
 				}),
 			);
+		}
+		if (wanted("book")) {
+			jobs.push(this.searchOpenLibrary(query, "book"));
+		} else if (wanted("audiobook")) {
+			jobs.push(this.searchOpenLibrary(query, "audiobook"));
 		}
 		if (config.discogs && wanted("music")) {
 			jobs.push(
@@ -331,6 +340,9 @@ export class ExternalMetadataService {
 	async details(type: ExternalCardType, id: string): Promise<ExternalMediaDetail> {
 		if (type === "artist") {
 			return this.artistDetails(id);
+		}
+		if (type === "book" || type === "audiobook") {
+			return this.openLibraryDetails(id, type);
 		}
 		if (!/^\d{1,12}$/.test(id)) {
 			throw new BadRequest("Invalid id.");
@@ -527,5 +539,95 @@ export class ExternalMetadataService {
 	async tvdbIdOfShow(tmdbId: string): Promise<number | null> {
 		const body = await this.tmdb(`/tv/${tmdbId}/external_ids`);
 		return typeof body.tvdb_id === "number" ? body.tvdb_id : null;
+	}
+
+	async tvSeasonEpisodes(
+		tmdbId: string,
+		seasonNumber: number,
+	): Promise<Array<{ seasonNumber: number; episodeNumber: number; title: string; airDate: string | null }>> {
+		const body = await this.tmdb(`/tv/${tmdbId}/season/${seasonNumber}`).catch(() => null);
+		if (!body) return [];
+		return asList(body.episodes)
+			.filter((ep) => typeof ep.episode_number === "number")
+			.map((ep) => ({
+				seasonNumber,
+				episodeNumber: ep.episode_number as number,
+				title: text(ep.name) ?? `Episode ${ep.episode_number}`,
+				airDate: text(ep.air_date),
+			}));
+	}
+
+	private async searchOpenLibrary(query: string, type: "book" | "audiobook"): Promise<ExternalMediaCard[]> {
+		const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(query)}&limit=12`;
+		try {
+			const res = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+			if (!res.ok) return [];
+			const data = (await res.json()) as { docs?: Array<Record<string, unknown>> };
+			return (data.docs ?? [])
+				.map((doc): ExternalMediaCard | null => {
+					const rawKey = text(doc.key);
+					const id = rawKey?.replace(/^\/works\//, "").trim();
+					const title = text(doc.title);
+					if (!id || !title) return null;
+					const authors = Array.isArray(doc.author_name) ? doc.author_name.filter((a): a is string => typeof a === "string") : [];
+					const coverId = typeof doc.cover_i === "number" ? doc.cover_i : null;
+					return {
+						source: "openlibrary",
+						type,
+						id,
+						title,
+						year: typeof doc.first_publish_year === "number" ? doc.first_publish_year : null,
+						poster: coverId ? `https://covers.openlibrary.org/b/id/${coverId}-M.jpg` : null,
+						overview: authors.length ? `By ${authors.join(", ")}` : null,
+						status: "none",
+						requestId: null,
+					};
+				})
+				.filter((card): card is ExternalMediaCard => card !== null);
+		} catch {
+			return [];
+		}
+	}
+
+	private async openLibraryDetails(id: string, type: "book" | "audiobook"): Promise<ExternalMediaDetail> {
+		if (!/^OL\d+W$/i.test(id)) {
+			throw new BadRequest("Invalid OpenLibrary work id.");
+		}
+		const res = await fetch(`https://openlibrary.org/works/${encodeURIComponent(id)}.json`, { signal: AbortSignal.timeout(8_000) });
+		if (!res.ok) throw new NotFound("Book not found at OpenLibrary.");
+		const body = (await res.json()) as Record<string, unknown>;
+		const title = text(body.title);
+		if (!title) throw new NotFound("Book not found at OpenLibrary.");
+		const covers = Array.isArray(body.covers) ? body.covers.filter((c): c is number => typeof c === "number" && c > 0) : [];
+		const desc = typeof body.description === "string" ? body.description : text((body.description as Record<string, unknown> | undefined)?.value);
+		let authorName: string | null = null;
+		const firstAuthorKey = text((asList(body.authors)[0]?.author as Record<string, unknown> | undefined)?.key);
+		if (firstAuthorKey) {
+			const aRes = await fetch(`https://openlibrary.org${firstAuthorKey}.json`, { signal: AbortSignal.timeout(5_000) }).catch(() => null);
+			if (aRes?.ok) {
+				const aBody = (await aRes.json().catch(() => null)) as Record<string, unknown> | null;
+				authorName = text(aBody?.name);
+			}
+		}
+		return {
+			source: "openlibrary",
+			type,
+			id,
+			title,
+			year: yearOf(body.first_publish_date),
+			poster: covers[0] ? `https://covers.openlibrary.org/b/id/${covers[0]}-L.jpg` : null,
+			overview: desc,
+			status: "none",
+			requestId: null,
+			backdrop: null,
+			tagline: null,
+			genres: Array.isArray(body.subjects) ? body.subjects.filter((s): s is string => typeof s === "string").slice(0, 6) : [],
+			runtimeMinutes: null,
+			rating: null,
+			cast: [],
+			artist: authorName,
+			seasons: null,
+			tracklist: null,
+		};
 	}
 }

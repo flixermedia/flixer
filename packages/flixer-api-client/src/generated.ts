@@ -547,6 +547,9 @@ export const CreateMediaRequestType = {
   movie: 'movie',
   tv: 'tv',
   music: 'music',
+  artist: 'artist',
+  book: 'book',
+  audiobook: 'audiobook',
 } as const;
 
 export interface CreateMediaRequest {
@@ -554,7 +557,7 @@ export interface CreateMediaRequest {
   type: CreateMediaRequestType;
   /**
      * @minLength 1
-     * @maxLength 12
+     * @maxLength 64
      */
   externalId: string;
   /** @maxItems 200 */
@@ -592,6 +595,7 @@ export const TestServiceInputKind = {
   sonarr: 'sonarr',
   radarr: 'radarr',
   lidarr: 'lidarr',
+  fetcher: 'fetcher',
 } as const;
 
 export interface TestServiceInput {
@@ -618,6 +622,7 @@ export const RequestServiceInputKind = {
   sonarr: 'sonarr',
   radarr: 'radarr',
   lidarr: 'lidarr',
+  fetcher: 'fetcher',
 } as const;
 
 export interface RequestServiceInput {
@@ -638,16 +643,13 @@ export interface RequestServiceInput {
   isDefault?: boolean;
   enabled?: boolean;
   /**
-     * @minLength 1
      * @maxLength 36
+     * @nullable
      */
-  libraryId: string;
-  /**
-     * @minLength 1
-     * @maxLength 500
-     */
-  rootFolder: string;
-  qualityProfileId: number;
+  libraryId?: string | null;
+  /** @maxLength 500 */
+  rootFolder?: string;
+  qualityProfileId?: number;
   /** @nullable */
   metadataProfileId?: number | null;
   /** @nullable */
@@ -2160,6 +2162,8 @@ export interface ApiRequestsMediaRequestsServiceRequestsConfig {
   quota: ApiRequestsMediaRequestsServiceRequestsConfigQuota;
   tmdbConfigured: boolean;
   discogsConfigured: boolean;
+  books: boolean;
+  audiobooks: boolean;
 }
 
 export interface ApiRequestsExternalMetadataExternalMediaCard {
@@ -2233,7 +2237,7 @@ export interface ApiRequestsRequestWebhookServiceRequestWebhookCredentials {
 
 export interface ApiRequestsRequestServicesServiceRequestServiceView {
   id: string;
-  kind: 'sonarr' | 'radarr' | 'lidarr';
+  kind: 'sonarr' | 'radarr' | 'lidarr' | 'fetcher';
   name: string;
   url: string;
   hasKey: boolean;
