@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
-const REPOS = ["flixer", "flixer-web", "flixer-streamer", "flixer-indexer", "flixer-logger", "flixer-updater", "flixer-ai"];
+const REPOS = ["flixer", "flixer-web", "flixer-streamer", "flixer-indexer", "flixer-fetcher", "flixer-logger", "flixer-updater", "flixer-ai"];
 
 function parseArgs(argv) {
 	let watch = false;
