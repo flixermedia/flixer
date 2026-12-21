@@ -21,12 +21,13 @@ FROM alpine:3.20 AS pgdg-key
 RUN apk add --no-cache curl gnupg \
     && curl -fsSL --retry 5 --retry-all-errors --connect-timeout 15 --max-time 600 https://www.postgresql.org/media/keys/ACCC4CF8.asc | gpg --dearmor -o /apt.postgresql.org.gpg
 
-# Build RTK for the older Xeon CPU in the Coder environment.
+# Build RTK for the older Xeon CPU in the Coder environment (x86-64 only).
 FROM rust:1.100-bookworm AS rtk
+ARG TARGETARCH
 RUN apt-get update \
     && apt-get install -y --no-install-recommends git build-essential pkg-config \
     && rm -rf /var/lib/apt/lists/* \
-    && RUSTFLAGS="-C target-cpu=x86-64" cargo install \
+    && RUSTFLAGS="$([ "$TARGETARCH" = amd64 ] && echo '-C target-cpu=x86-64' || true)" cargo install \
         --git https://github.com/rtk-ai/rtk \
         --branch master \
         rtk
