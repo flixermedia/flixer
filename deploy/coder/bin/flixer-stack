@@ -333,7 +333,7 @@ EOF
     cat >> "$tmp_conf" <<EOF
 
 [program:log-forwarder]
-command=/bin/bash -c 'shopt -s nullglob; files=(); for s in $ALL_SERVICES; do touch "$RUN_LOGS/\$s.log"; files+=("$RUN_LOGS/\$s.log"); done; exec tail -n 0 -F "\${files[@]}" 2>/dev/null | awk "/^==> .* <==\$/ { sub(/^==> .*\\//, \"\"); sub(/\\.log <==\$/, \"\"); svc=\\\$0; next } { if (svc != \"\") { print \"[\" svc \"] \" \\\$0; fflush() } }" >> /proc/1/fd/1'
+command=/bin/bash -c 'shopt -s nullglob; files=(); for s in $ALL_SERVICES; do touch "$RUN_LOGS/\$s.log"; files+=("$RUN_LOGS/\$s.log"); done; exec tail -n 0 -F "\${files[@]}" 2>/dev/null | awk "/^==> .* <==\$/ { sub(/^==> .*\\//, \"\"); sub(/\\.log <==\$/, \"\"); svc=\\\$0; next } { if (svc != \"\" && \$0 != \"\") { print \"[\" svc \"] \" \\\$0; fflush() } }" >> /proc/1/fd/1'
 autostart=true
 autorestart=true
 startsecs=1
@@ -486,6 +486,7 @@ $stdin.each_line do |raw|
   end
   svc, rest = m[1], m[2]
   clean = rest.gsub(/\e\[[0-9;]*[mK]/, "")
+  next if clean.strip.empty? && !buffers.key?(svc)
   color = svc_colors.fetch(svc, :white)
   svc_tag = pastel.bold.public_send(color, "[#{svc}]")
 
@@ -572,11 +573,12 @@ tail_local_logs() {
 }
 
 tail_logs() {
-  local s pattern context lines="${LOG_LINES:-20}" use_local=0 follow=1
+  local s pattern context lines="${LOG_LINES:-20}" use_docker=0 follow=1
   local -a svcs=()
   while [ "$#" -gt 0 ]; do
     case "$1" in
-      --local) use_local=1; shift ;;
+      --local) use_docker=0; shift ;;
+      --docker) use_docker=1; shift ;;
       --no-follow) follow=0; shift ;;
       -n|--lines) lines="${2:-20}"; shift 2 ;;
       *) svcs+=("$1"); shift ;;
@@ -596,7 +598,7 @@ tail_logs() {
   done
 
   local container="${WORKSPACE_CONTAINER_NAME:-}"
-  if [ "$use_local" = 1 ] || [ -z "$container" ]; then
+  if [ "$use_docker" = 0 ] || [ -z "$container" ]; then
     if [ "$#" -eq 0 ] || [ "$1" = all ]; then
       tail_local_logs "$lines" "$follow" $ALL_SERVICES
     elif [ "$1" = core ]; then

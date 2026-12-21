@@ -46,7 +46,7 @@ exec "$@"
 	);
 
 	return (args, env = {}) =>
-		spawnSync("bash", [stack, "logs", ...args], {
+		spawnSync("bash", [stack, "logs", "--docker", ...args], {
 			encoding: "utf8",
 			env: { ...process.env, HOME: root, PATH: `${root}:${process.env.PATH}`, WORKSPACE_CONTAINER_NAME: "workspace", DOCKER_HOST: "", DOCKER_CONTEXT: "", ...env },
 		});
