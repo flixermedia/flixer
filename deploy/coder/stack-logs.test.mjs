@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-const setup = readFileSync(new URL("./scripts/setup.sh", import.meta.url), "utf8");
-const match = setup.match(/cat > "\$HOME\/bin\/flixer-stack" <<'EOS'\n([\s\S]*?)\nEOS/);
-assert.ok(match, "stack supervisor must be embedded in the setup script");
+const stackSource = readFileSync(new URL("./bin/flixer-stack", import.meta.url), "utf8");
+const setupSource = readFileSync(new URL("./scripts/setup.sh", import.meta.url), "utf8");
 
 async function fixture(t, socketMode) {
 	const root = mkdtempSync(join(tmpdir(), "flixer-stack-test-"));
@@ -20,7 +19,7 @@ async function fixture(t, socketMode) {
 	chmodSync(socket, socketMode);
 
 	const stack = join(root, "stack");
-	writeFileSync(stack, match[1].replaceAll("/var/run/docker.sock", socket));
+	writeFileSync(stack, stackSource.replaceAll("/var/run/docker.sock", socket), { mode: 0o755 });
 	writeFileSync(
 		join(root, "docker"),
 		`#!/usr/bin/env bash
@@ -97,7 +96,7 @@ test("reads local service logs with --local --no-follow without Docker", async (
 	const root = mkdtempSync(join(tmpdir(), "flixer-stack-local-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
 	const stack = join(root, "stack");
-	writeFileSync(stack, match[1], { mode: 0o755 });
+	writeFileSync(stack, stackSource, { mode: 0o755 });
 	const logDir = join(root, ".flixer-run", "logs");
 	spawnSync("mkdir", ["-p", logDir]);
 	writeFileSync(join(logDir, "api.log"), "hello from local api\n");
@@ -110,18 +109,35 @@ test("reads local service logs with --local --no-follow without Docker", async (
 	assert.match(result.stdout, /\[api\] hello from local api/);
 });
 
-test("excludes docs from SERVICES and renders status table", async (t) => {
+test("renders status table for core services and optional services when present", async (t) => {
 	const root = mkdtempSync(join(tmpdir(), "flixer-stack-status-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
+	const projects = join(root, "projects");
+	mkdirSync(projects, { recursive: true });
 	const stack = join(root, "stack");
-	writeFileSync(stack, match[1], { mode: 0o755 });
+	writeFileSync(stack, stackSource, { mode: 0o755 });
 
-	const result = spawnSync("bash", [stack, "status"], {
+	const resultWithoutDocs = spawnSync("bash", [stack, "status"], {
 		encoding: "utf8",
-		env: { ...process.env, HOME: root },
+		env: { ...process.env, HOME: root, FLIXER_PROJECTS_ROOT: projects },
 	});
-	assert.equal(result.status, 0, result.stderr);
-	assert.match(result.stdout, /api/);
-	assert.match(result.stdout, /web/);
-	assert.doesNotMatch(result.stdout, /\bdocs\b/);
+	assert.equal(resultWithoutDocs.status, 0, resultWithoutDocs.stderr);
+	assert.match(resultWithoutDocs.stdout, /api/);
+	assert.match(resultWithoutDocs.stdout, /fetcher/);
+	assert.match(resultWithoutDocs.stdout, /updater/);
+	assert.match(resultWithoutDocs.stdout, /web/);
+	assert.doesNotMatch(resultWithoutDocs.stdout, /\bdocs\b/);
+
+	mkdirSync(join(projects, "flixer-docs"), { recursive: true });
+	const resultWithDocs = spawnSync("bash", [stack, "status"], {
+		encoding: "utf8",
+		env: { ...process.env, HOME: root, FLIXER_PROJECTS_ROOT: projects },
+	});
+	assert.equal(resultWithDocs.status, 0, resultWithDocs.stderr);
+	assert.match(resultWithDocs.stdout, /\bdocs\b.*\(optional\)/);
+});
+
+test("setup.sh symlinks repo flixer-stack and starts with stdin redirected", () => {
+	assert.match(setupSource, /ln -sfn "\$ROOT\/flixer\/deploy\/coder\/bin\/flixer-stack" "\$HOME\/bin\/flixer-stack"/);
+	assert.match(setupSource, /flixer-stack up <\/dev\/null/);
 });

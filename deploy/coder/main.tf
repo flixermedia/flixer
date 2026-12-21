@@ -48,6 +48,15 @@ data "coder_parameter" "git_base_url" {
   mutable      = false
 }
 
+data "coder_parameter" "default_branch" {
+  name         = "default_branch"
+  display_name = "Default Git branch"
+  description  = "Branch checked out when cloning missing Flixer repositories (falls back to the repo default if absent)."
+  type         = "string"
+  default      = "dev"
+  mutable      = true
+}
+
 data "coder_parameter" "public_url" {
   name         = "public_url"
   display_name = "Public URL of the web app"
@@ -81,10 +90,11 @@ resource "coder_agent" "main" {
     GIT_AUTHOR_EMAIL    = data.coder_workspace_owner.me.email
     GIT_COMMITTER_NAME  = coalesce(data.coder_workspace_owner.me.full_name, data.coder_workspace_owner.me.name)
     GIT_COMMITTER_EMAIL = data.coder_workspace_owner.me.email
-    GH_TOKEN            = data.coder_external_auth.github.access_token
-    GIT_BASE_URL        = trimsuffix(data.coder_parameter.git_base_url.value, "/")
-    PUBLIC_URL          = local.public_url
-    PUBLIC_HOST         = local.public_host
+    GH_TOKEN                 = data.coder_external_auth.github.access_token
+    GIT_BASE_URL             = trimsuffix(data.coder_parameter.git_base_url.value, "/")
+    DEFAULT_BRANCH           = data.coder_parameter.default_branch.value
+    PUBLIC_URL               = local.public_url
+    PUBLIC_HOST              = local.public_host
     WORKSPACE_CONTAINER_NAME = local.workspace_name
   }
 
@@ -273,6 +283,12 @@ resource "docker_container" "postgres" {
     volume_name    = docker_volume.data.name
     container_path = "/data"
   }
+  healthcheck {
+    test     = ["CMD-SHELL", "pg_isready -U flixer -d flixer"]
+    interval = "10s"
+    timeout  = "5s"
+    retries  = 5
+  }
 }
 
 resource "docker_container" "redis" {
@@ -288,6 +304,12 @@ resource "docker_container" "redis" {
   volumes {
     volume_name    = docker_volume.redis.name
     container_path = "/data"
+  }
+  healthcheck {
+    test     = ["CMD", "redis-cli", "ping"]
+    interval = "10s"
+    timeout  = "5s"
+    retries  = 5
   }
 }
 
@@ -350,6 +372,12 @@ resource "docker_container" "meilisearch" {
     volume_name    = docker_volume.home.name
     container_path = "/shared-home"
     read_only      = true
+  }
+  healthcheck {
+    test     = ["CMD-SHELL", "wget -qO- http://127.0.0.1:7700/health >/dev/null || exit 1"]
+    interval = "15s"
+    timeout  = "5s"
+    retries  = 5
   }
 }
 

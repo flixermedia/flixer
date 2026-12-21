@@ -2,22 +2,26 @@
 
 A [Coder](https://coder.com) template that gives each workspace the whole stack:
 
-| Service                                                  | Where                                 | Port    |
-| -------------------------------------------------------- | ------------------------------------- | ------- |
-| flixer API (`npm start`)                                 | workspace                             | 8083    |
-| flixer-streamer (`go run`)                               | workspace                             | 8091    |
-| flixer-indexer (`go run`)                                | workspace                             | 8092    |
-| flixer-ai (Uvicorn)                                      | workspace                             | 8094    |
-| flixer-logger (Go binary, experimental)                  | workspace, loopback only              | 8098    |
-| flixer-web (Vite dev server, HTTPS)                      | workspace                             | 5173    |
-| flixer-docs (Docusaurus dev server, **Flixer Docs** app) | workspace                             | 3000    |
-| PostgreSQL 16                                            | sidecar container (`postgres`)        | 5432    |
-| Redis 7                                                  | sidecar container (`redis`)           | 6379    |
-| Job Queues (read-only pg-boss dashboard)                 | owner-only Coder app                  | 3000    |
-| Redis Insight                                            | owner-only Coder app                  | 5540    |
-| Meilisearch 1.12                                         | sidecar container (`meilisearch`)     | 7700    |
-| Tailscale                                                | sidecar sharing the workspace network | tailnet |
-| SMB                                                      | sidecar sharing the Tailscale network | 445     |
+| Service                                                       | Where                                 | Port    | Mode        |
+| ------------------------------------------------------------- | ------------------------------------- | ------- | ----------- |
+| flixer API (`npm start`)                                      | workspace (`supervisord`)             | 8083    | auto-start  |
+| flixer-streamer (`go run`)                                    | workspace (`supervisord`)             | 8091    | auto-start  |
+| flixer-indexer (`go run`)                                     | workspace (`supervisord`)             | 8092    | auto-start  |
+| flixer-ai (Uvicorn)                                           | workspace (`supervisord`)             | 8094    | auto-start  |
+| flixer-fetcher (`tsx watch`)                                  | workspace (`supervisord`)             | 8099    | auto-start  |
+| flixer-updater (`go run`)                                     | workspace (`supervisord`)             | 8093    | auto-start  |
+| flixer-logger (Go binary)                                     | workspace (`supervisord`), loopback   | 8098    | auto-start  |
+| flixer-web (Vite dev server, HTTPS)                           | workspace (`supervisord`)             | 5175    | auto-start  |
+| flixer-docs (Astro dev server, **Flixer Docs** app)           | workspace (`supervisord`)             | 3000    | on-demand   |
+| flixer-cloud (**Flixer Cloud** app)                           | workspace (`supervisord`)             | 4173    | on-demand   |
+| flixer-dj                                                     | workspace (`supervisord`)             | 8095    | on-demand   |
+| PostgreSQL 16                                                 | sidecar container (`postgres`)        | 5432    | sidecar     |
+| Redis 7                                                       | sidecar container (`redis`)           | 6379    | sidecar     |
+| Job Queues (read-only pg-boss dashboard)                      | owner-only Coder app                  | 3000    | sidecar     |
+| Redis Insight                                                 | owner-only Coder app                  | 5540    | sidecar     |
+| Meilisearch 1.12                                              | sidecar container (`meilisearch`)     | 7700    | sidecar     |
+| Tailscale                                                     | sidecar sharing the workspace network | tailnet | sidecar     |
+| SMB                                                           | sidecar sharing the Tailscale network | 445     | sidecar     |
 
 In the workspace the indexer and streamer run inside it, so `indexer` and `streamer` resolve to `127.0.0.1` (added to
 `/etc/hosts` by the setup script) and default to `localhost`, while Postgres and Redis resolve as `postgres` and `redis`. The setup wizard pre-fills these, and administrators can change all four addresses
@@ -74,10 +78,15 @@ Open the **Flixer** app in the workspace page. Manage services from the terminal
 
 ```sh
 flixer-stack status
+flixer-stack doctor
 flixer-stack restart indexer
-flixer-stack restart logger
+flixer-stack start docs          # start an optional on-demand service
 flixer-stack logs ai
-flixer-stack logs api        # service-filtered workspace supervisor output
+flixer-stack logs --local fetcher
+flixer-stack reload              # regenerate supervisord.conf without full restart
+```
+
+`~/bin/flixer-stack` is symlinked directly to `~/projects/flixer/deploy/coder/bin/flixer-stack`, so `git pull` updates it immediately. Services are supervised by `supervisord` (`~/.flixer-run/supervisord.conf`) with automatic crash restarts, clean process-group teardown, log rotation (`20MB` × 3), and memory guardrails (`NODE_OPTIONS` / `GOMEMLIMIT`).
 docker ps
 ```
 

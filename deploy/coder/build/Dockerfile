@@ -47,7 +47,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg] http://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" > /etc/apt/sources.list.d/pgdg.list; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
-        ffmpeg postgresql-client-17 redis-tools iputils-ping build-essential cifs-utils gh python3 python3-venv python3-pip ruby \
+        ffmpeg postgresql-client-17 redis-tools iputils-ping build-essential cifs-utils gh python3 python3-venv python3-pip ruby supervisor \
         xvfb fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 \
         xfonts-cyrillic xfonts-scalable fonts-liberation fonts-ipafont-gothic \
         fonts-wqy-zenhei fonts-tlwg-loma-otf fonts-freefont-ttf \

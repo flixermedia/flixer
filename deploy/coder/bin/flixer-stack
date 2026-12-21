@@ -1,0 +1,842 @@
+#!/usr/bin/env bash
+# Usage: flixer-stack [up|start|stop|restart|reload|status|logs|doctor] [options] [all|core|service...]
+set -uo pipefail
+
+ROOT="${FLIXER_PROJECTS_ROOT:-$HOME/projects}"
+RUN="$HOME/.flixer-run"
+RUN_LOGS="$RUN/logs"
+RUN_PIDS="$RUN/pids"
+CONF="$RUN/supervisord.conf"
+SOCK="$RUN/supervisor.sock"
+SUP_PID="$RUN/supervisord.pid"
+
+mkdir -p "$RUN" "$RUN_LOGS" "$RUN_PIDS"
+
+CORE_SERVICES="logger api streamer indexer ai fetcher updater web"
+OPTIONAL_SERVICES="docs cloud dj"
+ALL_SERVICES="$CORE_SERVICES $OPTIONAL_SERVICES"
+
+is_known_service() {
+  case " $ALL_SERVICES " in
+    *" $1 "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+is_optional_service() {
+  case " $OPTIONAL_SERVICES " in
+    *" $1 "*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+dir_for() {
+  case "$1" in
+    logger) echo "$ROOT/flixer-logger" ;;
+    api) echo "$ROOT/flixer" ;;
+    streamer) echo "$ROOT/flixer-streamer" ;;
+    indexer) echo "$ROOT/flixer-indexer" ;;
+    ai) echo "$ROOT/flixer-ai" ;;
+    fetcher) echo "$ROOT/flixer-fetcher" ;;
+    updater) echo "$ROOT/flixer-updater" ;;
+    web) echo "$ROOT/flixer-web" ;;
+    docs) echo "$ROOT/flixer-docs" ;;
+    cloud) echo "$ROOT/flixer-cloud" ;;
+    dj) echo "$ROOT/flixer-dj" ;;
+  esac
+}
+
+port_for() {
+  case "$1" in
+    logger) echo 8098 ;;
+    api) echo 8083 ;;
+    streamer) echo 8091 ;;
+    indexer) echo 8092 ;;
+    ai) echo 8094 ;;
+    fetcher) echo 8099 ;;
+    updater) echo 8093 ;;
+    web) echo 5175 ;;
+    docs) echo 3000 ;;
+    cloud) echo 4173 ;;
+    dj) echo 8095 ;;
+  esac
+}
+
+health_url_for() {
+  case "$1" in
+    logger) echo "http://127.0.0.1:8098/healthz" ;;
+    api) echo "http://127.0.0.1:8083/healthz" ;;
+    updater) echo "http://127.0.0.1:8093/healthz" ;;
+    ai) echo "http://127.0.0.1:8094/healthz" ;;
+    fetcher) echo "http://127.0.0.1:8099/healthz" ;;
+    web) echo "http://127.0.0.1:5175/" ;;
+    docs) echo "http://127.0.0.1:3000/" ;;
+    cloud) echo "http://127.0.0.1:4173/" ;;
+    *) echo "" ;;
+  esac
+}
+
+port_listening() {
+  local port="$1"
+  (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null
+}
+
+is_ready() {
+  local svc="$1" url port
+  url="$(health_url_for "$svc")"
+  port="$(port_for "$svc")"
+  if [ -n "$url" ]; then
+    curl -fsS --max-time 2 "$url" >/dev/null 2>&1 && return 0
+  fi
+  if [ -n "$port" ]; then
+    port_listening "$port" && return 0
+  fi
+  return 1
+}
+
+build_logger() {
+  local dir="$ROOT/flixer-logger" hash temporary
+  if [ ! -f "$dir/go.mod" ]; then
+    echo "logger: no source checkout at $dir" >&2
+    return 1
+  fi
+  hash="$(
+    cd "$dir" || exit 1
+    { go version; printf '%s\n' "${GOFLAGS:-}"; sha256sum go.mod go.sum internal/httpapi/VERSION; find cmd internal pkg -type f -name '*.go' -print0 | sort -z | xargs -0 -r sha256sum; } | sha256sum | cut -d' ' -f1
+  )" || return 1
+  if [ -x "$RUN/flixer-logger" ] && [ -f "$RUN/logger-build-hash" ] && [ "$(cat "$RUN/logger-build-hash")" = "$hash" ]; then
+    return 0
+  fi
+  temporary="$RUN/flixer-logger-build-$$"
+  if ! (cd "$dir" && GOMEMLIMIT=1536MiB go build -o "$temporary" ./cmd/flixer-logger); then
+    rm -f "$temporary"
+    echo "logger: build failed; previous binary was not started" >&2
+    return 1
+  fi
+  mv "$temporary" "$RUN/flixer-logger"
+  printf '%s\n' "$hash" > "$RUN/logger-build-hash"
+}
+
+write_supervisord_conf() {
+  local app_secret_file="${APP_SECRET_FILE:-$RUN/app-secret}"
+  local logger_owner_file="$RUN/logger/owner-token"
+  local smb_sudo="${SMB_MOUNT_SUDO:-true}"
+  local tmp_conf="$CONF.tmp.$$"
+
+  mkdir -p -m 700 "$RUN/logger"
+
+  cat > "$tmp_conf" <<EOF
+[unix_http_server]
+file=$SOCK
+chmod=0700
+
+[supervisord]
+logfile=$RUN_LOGS/supervisord.log
+logfile_maxbytes=10MB
+logfile_backups=2
+loglevel=info
+pidfile=$SUP_PID
+nodaemon=false
+silent=true
+minfds=1024
+minprocs=200
+
+[rpcinterface:supervisor]
+supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+
+[supervisorctl]
+serverurl=unix://$SOCK
+
+[program:logger]
+directory=$ROOT/flixer-logger
+command=$RUN/flixer-logger --data-dir $ROOT/flixer-data --bootstrap-owner-file $logger_owner_file --listen 127.0.0.1:8098
+environment=FLIXER_URL="http://127.0.0.1:8083"
+autostart=true
+autorestart=true
+startsecs=2
+startretries=5
+stopasgroup=true
+killasgroup=true
+priority=100
+redirect_stderr=true
+stdout_logfile=$RUN_LOGS/logger.log
+stdout_logfile_maxbytes=20MB
+stdout_logfile_backups=3
+
+[program:api]
+directory=$ROOT/flixer
+command=/bin/bash -c 'set -a; [ -f .env ] && . ./.env; set +a; export FLIXER_DEVELOPMENT_BUILD=true APP_SECRET_FILE="$app_secret_file" FLIXER_LOGGER_LOCAL_OWNER_FILE="$logger_owner_file" SMB_MOUNT_SUDO="$smb_sudo" NODE_OPTIONS="--max-old-space-size=2048"; exec npm start'
+autostart=true
+autorestart=true
+startsecs=3
+startretries=5
+stopasgroup=true
+killasgroup=true
+priority=150
+redirect_stderr=true
+stdout_logfile=$RUN_LOGS/api.log
+stdout_logfile_maxbytes=20MB
+stdout_logfile_backups=3
+
+[program:streamer]
+directory=$ROOT/flixer-streamer
+command=/bin/bash -c 'set -a; [ -f .env ] && . ./.env; set +a; export APP_SECRET_FILE="$app_secret_file" GOMEMLIMIT=1536MiB; version=\$(tr -d "[:space:]" < VERSION) || exit 1; [[ "\$version" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+\$ ]] || { echo "Invalid VERSION" >&2; exit 1; }; export APP_VERSION="\$version-dev"; exec go run ./cmd/flixer-streamer'
+autostart=true
+autorestart=true
+startsecs=3
+startretries=5
+stopasgroup=true
+killasgroup=true
+priority=200
+redirect_stderr=true
+stdout_logfile=$RUN_LOGS/streamer.log
+stdout_logfile_maxbytes=20MB
+stdout_logfile_backups=3
+
+[program:indexer]
+directory=$ROOT/flixer-indexer
+command=/bin/bash -c 'set -a; [ -f .env ] && . ./.env; set +a; export APP_SECRET_FILE="$app_secret_file" GOMEMLIMIT=1536MiB; version=\$(tr -d "[:space:]" < VERSION) || exit 1; [[ "\$version" =~ ^[0-9]+\\.[0-9]+\\.[0-9]+\$ ]] || { echo "Invalid VERSION" >&2; exit 1; }; export APP_VERSION="\$version-dev"; exec go run ./cmd/flixer-indexer'
+autostart=true
+autorestart=true
+startsecs=3
+startretries=5
+stopasgroup=true
+killasgroup=true
+priority=200
+redirect_stderr=true
+stdout_logfile=$RUN_LOGS/indexer.log
+stdout_logfile_maxbytes=20MB
+stdout_logfile_backups=3
+
+[program:ai]
+directory=$ROOT/flixer-ai
+command=/bin/bash -c 'set -a; [ -f .env ] && . ./.env; set +a; export FLIXER_DEVELOPMENT_BUILD=true APP_SECRET_FILE="$app_secret_file"; while [ ! -s "\$APP_SECRET_FILE" ]; do sleep 1; done; exec $ROOT/flixer-ai/.venv/bin/uvicorn flixer_ai.main:app --host 127.0.0.1 --port 8094'
+autostart=true
+autorestart=true
+startsecs=3
+startretries=5
+stopasgroup=true
+killasgroup=true
+priority=250
+redirect_stderr=true
+stdout_logfile=$RUN_LOGS/ai.log
+stdout_logfile_maxbytes=20MB
+stdout_logfile_backups=3
+
+[program:fetcher]
+directory=$ROOT/flixer-fetcher
+command=/bin/bash -c 'set -a; [ -f .env ] && . ./.env; set +a; export NODE_OPTIONS="--max-old-space-size=2048"; while [ ! -s "$app_secret_file" ]; do sleep 1; done; exec ./node_modules/.bin/tsx watch --ignore "data/**" --ignore "packages/**" src/index.ts'
+autostart=true
+autorestart=true
+startsecs=3
+startretries=5
+stopasgroup=true
+killasgroup=true
+priority=250
+redirect_stderr=true
+stdout_logfile=$RUN_LOGS/fetcher.log
+stdout_logfile_maxbytes=20MB
+stdout_logfile_backups=3
+
+[program:updater]
+directory=$ROOT/flixer-updater
+command=/bin/bash -c 'export UPDATER_MODE=development SENTRY_ENVIRONMENT=development LISTEN_HOST=127.0.0.1 PORT=8093 DATA_PATH="$ROOT/flixer-data" STATE_DIR="$ROOT/flixer-data/updater-state" FLIXER_URL=http://127.0.0.1:8083 STREAM_TOKEN_SECRET_FILE="$app_secret_file" GOMEMLIMIT=1536MiB; while [ ! -s "\$STREAM_TOKEN_SECRET_FILE" ]; do sleep 1; done; exec go run ./cmd/flixer-updater'
+autostart=true
+autorestart=true
+startsecs=3
+startretries=5
+stopasgroup=true
+killasgroup=true
+priority=250
+redirect_stderr=true
+stdout_logfile=$RUN_LOGS/updater.log
+stdout_logfile_maxbytes=20MB
+stdout_logfile_backups=3
+
+[program:web]
+directory=$ROOT/flixer-web
+command=/bin/bash -c 'set -a; [ -f .env ] && . ./.env; set +a; export NODE_OPTIONS="--max-old-space-size=2048"; exec npm run dev -- --port 5175'
+autostart=true
+autorestart=true
+startsecs=3
+startretries=5
+stopasgroup=true
+killasgroup=true
+priority=300
+redirect_stderr=true
+stdout_logfile=$RUN_LOGS/web.log
+stdout_logfile_maxbytes=20MB
+stdout_logfile_backups=3
+EOF
+
+  if [ -d "$ROOT/flixer-docs" ]; then
+    cat >> "$tmp_conf" <<EOF
+
+[program:docs]
+directory=$ROOT/flixer-docs
+command=/bin/bash -c 'set -a; [ -f .env ] && . ./.env; set +a; export NODE_OPTIONS="--max-old-space-size=1536"; exec npm start -- --host 0.0.0.0 --port 3000 --no-open'
+autostart=false
+autorestart=true
+startsecs=3
+startretries=3
+stopasgroup=true
+killasgroup=true
+priority=400
+redirect_stderr=true
+stdout_logfile=$RUN_LOGS/docs.log
+stdout_logfile_maxbytes=10MB
+stdout_logfile_backups=2
+EOF
+  fi
+
+  if [ -d "$ROOT/flixer-cloud" ]; then
+    cat >> "$tmp_conf" <<EOF
+
+[program:cloud]
+directory=$ROOT/flixer-cloud
+command=/bin/bash -c 'set -a; [ -f .env ] && . ./.env; set +a; export NODE_OPTIONS="--max-old-space-size=1536"; exec npm run dev'
+autostart=false
+autorestart=true
+startsecs=3
+startretries=3
+stopasgroup=true
+killasgroup=true
+priority=400
+redirect_stderr=true
+stdout_logfile=$RUN_LOGS/cloud.log
+stdout_logfile_maxbytes=10MB
+stdout_logfile_backups=2
+EOF
+  fi
+
+  if [ -d "$ROOT/flixer-dj" ]; then
+    cat >> "$tmp_conf" <<EOF
+
+[program:dj]
+directory=$ROOT/flixer-dj
+command=/bin/bash -c 'set -a; [ -f .env ] && . ./.env; set +a; export NODE_OPTIONS="--max-old-space-size=1536"; exec npm start'
+autostart=false
+autorestart=true
+startsecs=3
+startretries=3
+stopasgroup=true
+killasgroup=true
+priority=400
+redirect_stderr=true
+stdout_logfile=$RUN_LOGS/dj.log
+stdout_logfile_maxbytes=10MB
+stdout_logfile_backups=2
+EOF
+  fi
+
+  if [ -w /proc/1/fd/1 ]; then
+    cat >> "$tmp_conf" <<EOF
+
+[program:log-forwarder]
+command=/bin/bash -c 'shopt -s nullglob; files=(); for s in $ALL_SERVICES; do touch "$RUN_LOGS/\$s.log"; files+=("$RUN_LOGS/\$s.log"); done; exec tail -n 0 -F "\${files[@]}" 2>/dev/null | awk "/^==> .* <==\$/ { sub(/^==> .*\\//, \"\"); sub(/\\.log <==\$/, \"\"); svc=\\\$0; next } { if (svc != \"\") { print \"[\" svc \"] \" \\\$0; fflush() } }" >> /proc/1/fd/1'
+autostart=true
+autorestart=true
+startsecs=1
+startretries=10
+stopasgroup=true
+killasgroup=true
+priority=999
+redirect_stderr=true
+stdout_logfile=$RUN_LOGS/log-forwarder.log
+stdout_logfile_maxbytes=2MB
+stdout_logfile_backups=1
+EOF
+  fi
+
+  mv "$tmp_conf" "$CONF"
+}
+
+supervisord_running() {
+  [ -S "$SOCK" ] && supervisorctl -c "$CONF" pid >/dev/null 2>&1
+}
+
+ensure_supervisord() {
+  if ! command -v supervisord >/dev/null 2>&1; then
+    echo "supervisord is not installed. Run setup.sh or 'sudo apt-get install -y supervisor'." >&2
+    return 1
+  fi
+  write_supervisord_conf
+  if ! supervisord_running; then
+    # Close stdin/stdout/stderr so Coder startup scripts never wait on inherited pipes.
+    supervisord -c "$CONF" </dev/null >/dev/null 2>&1
+    local i
+    for i in $(seq 1 30); do
+      supervisord_running && break
+      sleep 0.2
+    done
+    if ! supervisord_running; then
+      echo "supervisord failed to start. Check $RUN_LOGS/supervisord.log" >&2
+      return 1
+    fi
+  fi
+}
+
+sup_ctl() {
+  supervisorctl -c "$CONF" "$@"
+}
+
+reset_secret_if_api_stopped() {
+  local svc
+  for svc in "$@"; do
+    if [ "$svc" = "api" ]; then
+      if ! sup_ctl status api 2>/dev/null | grep -q "RUNNING"; then
+        rm -f "${STREAM_TOKEN_SECRET_FILE:-$RUN/stream-token-secret}" "${APP_SECRET_FILE:-$RUN/app-secret}"
+      fi
+      break
+    fi
+  done
+}
+
+wait_ready() {
+  local timeout="${1:-45}" svc deadline
+  shift
+  deadline=$((SECONDS + timeout))
+  for svc in "$@"; do
+    while [ "$SECONDS" -lt "$deadline" ]; do
+      if is_ready "$svc"; then
+        echo "$svc is ready (port $(port_for "$svc"))"
+        break
+      fi
+      if ! sup_ctl status "$svc" 2>/dev/null | grep -qE "RUNNING|STARTING"; then
+        echo "$svc exited before becoming ready. Last log lines:" >&2
+        tail -n 25 "$RUN_LOGS/$svc.log" 2>/dev/null >&2 || true
+        return 1
+      fi
+      sleep 1
+    done
+    if ! is_ready "$svc"; then
+      echo "$svc did not become ready within ${timeout}s. Last log lines:" >&2
+      tail -n 25 "$RUN_LOGS/$svc.log" 2>/dev/null >&2 || true
+      return 1
+    fi
+  done
+}
+
+format_logs() {
+  if ! command -v ruby >/dev/null 2>&1 || ! ruby -rjson -rtty-logger -rpastel -e 'exit 0' 2>/dev/null; then
+    cat
+    return
+  fi
+  ruby -rjson -rtty-logger -rpastel -e '
+$stdout.sync = true
+Encoding.default_external = Encoding::UTF_8
+tty = $stdout.tty?
+pastel = Pastel.new(enabled: tty)
+min_level = (ENV["LOG_LEVEL"] || "debug").downcase.to_sym
+min_level = :debug if min_level == :trace
+
+logger = TTY::Logger.new(output: $stdout) do |config|
+  config.metadata = [:time]
+  config.level = min_level
+  config.handlers = [[:console, { enable_color: tty }]]
+end
+
+svc_colors = {
+  "api" => :cyan,
+  "streamer" => :magenta,
+  "indexer" => :blue,
+  "logger" => :yellow,
+  "ai" => :green,
+  "fetcher" => :bright_magenta,
+  "updater" => :bright_blue,
+  "web" => :bright_cyan,
+  "docs" => :white,
+  "cloud" => :bright_green,
+  "dj" => :bright_yellow,
+}
+
+level_map = {
+  "ERROR" => :error, "ERR" => :error, "FATAL" => :fatal,
+  "WARN" => :warn, "WARNING" => :warn,
+  "INFO" => :info, "DEBUG" => :debug, "TRACE" => :debug,
+}
+
+line_re = /^\[([a-z]+)\]\s*(.*)$/
+tsed_re = /^\[(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?)\]\s+\[([A-Z]+)\s*\]\s+\[([^\]]+)\]\s+-\s+(.*)$/
+py_log_re = /^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}(?:,\d+)?\s+(INFO|WARNING|WARN|ERROR|CRITICAL|DEBUG)\s+(\S+)\s+(.*)$/
+uvicorn_re = /^(INFO|WARNING|WARN|ERROR|CRITICAL|DEBUG):\s+(.*)$/
+
+buffers = {}
+
+emit_json = lambda do |svc, svc_tag, obj, fallback_lvl = "INFO"|
+  obj = obj.dup
+  obj.delete("time")
+  obj.delete("timestamp")
+  obj.delete("ts")
+  obj.delete("app")
+  obj.delete("service")
+  lvl = (obj.delete("level") || obj.delete("lvl") || fallback_lvl).to_s.upcase
+  msg = (obj.delete("msg") || obj.delete("message") || obj.delete("event") || "").to_s
+  method = level_map.fetch(lvl, :info)
+  fields = obj.each_with_object({}) { |(k, v), h| h[k.to_sym] = v }
+  logger.public_send(method, "#{svc_tag} #{msg}".rstrip, **fields)
+end
+
+$stdin.each_line do |raw|
+  raw = raw.sub(/\r?\n\z/, "")
+  m = line_re.match(raw)
+  unless m
+    puts raw
+    next
+  end
+  svc, rest = m[1], m[2]
+  clean = rest.gsub(/\e\[[0-9;]*[mK]/, "")
+  color = svc_colors.fetch(svc, :white)
+  svc_tag = pastel.bold.public_send(color, "[#{svc}]")
+
+  if buffers.key?(svc)
+    buf = buffers[svc]
+    buf[:lines] << clean
+    if clean.strip == "}"
+      buffers.delete(svc)
+      begin
+        obj = JSON.parse(buf[:lines].join("\n"))
+        if obj.is_a?(Hash)
+          emit_json.call(svc, svc_tag, obj, buf[:lvl])
+          next
+        end
+      rescue JSON::ParserError
+      end
+      buf[:lines].each { |l| puts "#{svc_tag} #{l}" }
+    end
+    next
+  end
+
+  if (tm = tsed_re.match(clean))
+    lvl, _tag, body = tm[2].upcase, tm[3], tm[4]
+    if body.strip == "{"
+      buffers[svc] = { lvl: lvl, lines: ["{"] }
+      next
+    end
+    logger.public_send(level_map.fetch(lvl, :info), "#{svc_tag} #{body}")
+    next
+  end
+
+  if (pm = py_log_re.match(clean))
+    lvl, _mod, body = pm[1].upcase, pm[2], pm[3]
+    logger.public_send(level_map.fetch(lvl, :info), "#{svc_tag} #{body}")
+    next
+  end
+
+  if (um = uvicorn_re.match(clean))
+    lvl, body = um[1].upcase, um[2]
+    logger.public_send(level_map.fetch(lvl, :info), "#{svc_tag} #{body}")
+    next
+  end
+
+  unless clean.start_with?("{")
+    puts "#{svc_tag} #{rest}"
+    next
+  end
+  begin
+    obj = JSON.parse(clean)
+  rescue JSON::ParserError
+    puts "#{svc_tag} #{rest}"
+    next
+  end
+  unless obj.is_a?(Hash)
+    puts "#{svc_tag} #{rest}"
+    next
+  end
+  emit_json.call(svc, svc_tag, obj)
+end
+'
+}
+
+tail_local_logs() {
+  local lines="$1" follow="$2"; shift 2
+  local s files=()
+  for s in "$@"; do
+    [ -f "$RUN_LOGS/$s.log" ] && files+=("$RUN_LOGS/$s.log")
+  done
+  if [ "${#files[@]}" -eq 0 ]; then
+    echo "no local log files found in $RUN_LOGS" >&2
+    return 1
+  fi
+  if [ "$follow" = 1 ]; then
+    tail -n "$lines" -F "${files[@]}" | awk '
+      /^==> .* <==$/ { sub(/^==> .*\//, ""); sub(/\.log <==$/, ""); svc=$0; next }
+      { if (svc != "") print "[" svc "] " $0; else print $0 }
+    ' | format_logs
+  else
+    for s in "$@"; do
+      [ -f "$RUN_LOGS/$s.log" ] || continue
+      tail -n "$lines" "$RUN_LOGS/$s.log" | sed "s/^/[$s] /"
+    done | format_logs
+  fi
+}
+
+tail_logs() {
+  local s pattern context lines="${LOG_LINES:-20}" use_local=0 follow=1
+  local -a svcs=()
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --local) use_local=1; shift ;;
+      --no-follow) follow=0; shift ;;
+      -n|--lines) lines="${2:-20}"; shift 2 ;;
+      *) svcs+=("$1"); shift ;;
+    esac
+  done
+  if ! [[ "$lines" =~ ^[0-9]+$ ]]; then
+    echo "LOG_LINES must be a non-negative integer" >&2
+    return 2
+  fi
+  set -- "${svcs[@]+"${svcs[@]}"}"
+  for s in "$@"; do
+    [ "$s" = all ] || [ "$s" = core ] && continue
+    if ! is_known_service "$s"; then
+      echo "unknown service: $s" >&2
+      return 2
+    fi
+  done
+
+  local container="${WORKSPACE_CONTAINER_NAME:-}"
+  if [ "$use_local" = 1 ] || [ -z "$container" ]; then
+    if [ "$#" -eq 0 ] || [ "$1" = all ]; then
+      tail_local_logs "$lines" "$follow" $ALL_SERVICES
+    elif [ "$1" = core ]; then
+      tail_local_logs "$lines" "$follow" $CORE_SERVICES
+    else
+      tail_local_logs "$lines" "$follow" "$@"
+    fi
+    return
+  fi
+
+  local -a docker_command=(docker)
+  if [ -z "${DOCKER_HOST:-}" ] && [ -z "${DOCKER_CONTEXT:-}" ] && [ -S /var/run/docker.sock ] && [ ! -w /var/run/docker.sock ]; then
+    context="$(docker context show)" || return 1
+    if [ "$context" = default ]; then
+      if ! sudo -n true; then
+        echo "Docker socket is not writable and passwordless sudo is unavailable; cannot read supervisor output" >&2
+        return 1
+      fi
+      docker_command=(sudo -n docker --host unix:///var/run/docker.sock)
+    fi
+  fi
+  local -a follow_flag=()
+  [ "$follow" = 1 ] && follow_flag=(--follow)
+  if [ "$#" -eq 0 ] || [ "$1" = all ]; then
+    "${docker_command[@]}" logs --tail "$lines" "${follow_flag[@]+"${follow_flag[@]}"}" "$container" | format_logs
+    return
+  fi
+  if [ "$1" = core ]; then
+    pattern="$(printf '%s\n' $CORE_SERVICES | paste -sd'|' -)"
+  else
+    pattern="$(printf '%s\n' "$@" | paste -sd'|' -)"
+  fi
+  "${docker_command[@]}" logs --tail "$lines" "${follow_flag[@]+"${follow_flag[@]}"}" "$container" | grep --line-buffered -E "^\[($pattern)\] " | format_logs
+}
+
+run_doctor() {
+  local ok=0
+  echo "=== Flixer Stack Doctor ==="
+  if supervisord_running; then
+    echo "[ok] supervisord running ($SOCK)"
+  else
+    echo "[fail] supervisord not running ($SOCK)"
+    ok=1
+  fi
+  for dep in "postgres:5432" "redis:6379" "meilisearch:7700"; do
+    local host="${dep%%:*}" port="${dep##*:}"
+    if (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; then
+      echo "[ok] $host:$port reachable"
+    elif (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null; then
+      echo "[ok] 127.0.0.1:$port reachable"
+    else
+      echo "[fail] $host:$port unreachable"
+      ok=1
+    fi
+  done
+  if [ -d "$ROOT/flixer-data" ] && [ -w "$ROOT/flixer-data" ]; then
+    echo "[ok] data dir writable ($ROOT/flixer-data)"
+  else
+    echo "[fail] data dir missing or not writable ($ROOT/flixer-data)"
+    ok=1
+  fi
+  if [ -s "${APP_SECRET_FILE:-$RUN/app-secret}" ]; then
+    echo "[ok] app-secret present"
+  else
+    echo "[warn] app-secret not yet published ($RUN/app-secret)"
+  fi
+  if [ -f "$ROOT/flixer/.env" ]; then
+    echo "[ok] flixer/.env present"
+  else
+    echo "[warn] flixer/.env missing"
+  fi
+  for s in $CORE_SERVICES $OPTIONAL_SERVICES; do
+    local dir port
+    dir="$(dir_for "$s")"
+    [ -d "$dir" ] || continue
+    port="$(port_for "$s")"
+    if is_ready "$s"; then
+      echo "[ok] $s ready on :$port"
+    elif supervisord_running && sup_ctl status "$s" 2>/dev/null | grep -qE "RUNNING|STARTING"; then
+      echo "[warn] $s running (starting/not listening on :$port)"
+    else
+      if is_optional_service "$s"; then
+        echo "[info] $s stopped (optional, :$port)"
+      else
+        echo "[warn] $s stopped (:$port)"
+      fi
+    fi
+  done
+  return "$ok"
+}
+
+targets() {
+  local -a list=()
+  for arg in "$@"; do
+    case "$arg" in
+      --wait|--timeout=*) ;;
+      all) echo $ALL_SERVICES; return ;;
+      core) echo $CORE_SERVICES; return ;;
+      *)
+        if is_known_service "$arg"; then
+          list+=("$arg")
+        else
+          echo "unknown service: $arg" >&2
+          return 2
+        fi
+        ;;
+    esac
+  done
+  if [ "${#list[@]}" -eq 0 ]; then
+    echo $CORE_SERVICES
+  else
+    echo "${list[*]}"
+  fi
+}
+
+parse_wait_args() {
+  WAIT_FOR_READY=0
+  WAIT_TIMEOUT=45
+  for arg in "$@"; do
+    case "$arg" in
+      --wait) WAIT_FOR_READY=1 ;;
+      --timeout=*) WAIT_TIMEOUT="${arg#--timeout=}" ;;
+    esac
+  done
+}
+
+prebuild_needed() {
+  local svc
+  for svc in "$@"; do
+    if [ "$svc" = "logger" ]; then
+      build_logger || return 1
+    fi
+  done
+}
+
+cmd="${1:-status}"
+case "$cmd" in
+  up)
+    parse_wait_args "${@:2}"
+    build_logger || exit 1
+    ensure_supervisord || exit 1
+    sup_ctl reread >/dev/null 2>&1 || true
+    sup_ctl update >/dev/null 2>&1 || true
+    sup_ctl start $CORE_SERVICES >/dev/null 2>&1 || true
+    [ "$WAIT_FOR_READY" = 1 ] && wait_ready "$WAIT_TIMEOUT" $CORE_SERVICES
+    ;;
+  reload)
+    ensure_supervisord || exit 1
+    sup_ctl reread
+    sup_ctl update
+    ;;
+  start)
+    parse_wait_args "${@:2}"
+    svcs="$(targets "${@:2}")" || exit $?
+    prebuild_needed $svcs || exit 1
+    ensure_supervisord || exit 1
+    reset_secret_if_api_stopped $svcs
+    sup_ctl start $svcs
+    [ "$WAIT_FOR_READY" = 1 ] && wait_ready "$WAIT_TIMEOUT" $svcs
+    ;;
+  stop)
+    svcs="$(targets "${@:2}")" || exit $?
+    if supervisord_running; then
+      sup_ctl stop $svcs
+    fi
+    ;;
+  restart)
+    parse_wait_args "${@:2}"
+    svcs="$(targets "${@:2}")" || exit $?
+    prebuild_needed $svcs || exit 1
+    ensure_supervisord || exit 1
+    if supervisord_running; then
+      sup_ctl stop $svcs >/dev/null 2>&1 || true
+    fi
+    reset_secret_if_api_stopped $svcs
+    sup_ctl start $svcs
+    [ "$WAIT_FOR_READY" = 1 ] && wait_ready "$WAIT_TIMEOUT" $svcs
+    ;;
+  status)
+    sup_lines=""
+    if supervisord_running; then
+      sup_lines="$(sup_ctl status 2>/dev/null || true)"
+    fi
+    {
+      for s in $CORE_SERVICES $OPTIONAL_SERVICES; do
+        dir="$(dir_for "$s")"
+        if is_optional_service "$s" && [ ! -d "$dir" ]; then
+          continue
+        fi
+        port="$(port_for "$s")"
+        line="$(printf '%s\n' "$sup_lines" | awk -v svc="$s" '$1 == svc { print; exit }')"
+        sup_state="$(printf '%s\n' "$line" | awk '{ print $2 }')"
+        pid="$(printf '%s\n' "$line" | sed -n 's/.*pid \([0-9]*\).*/\1/p')"
+        if [ "$sup_state" = "RUNNING" ]; then
+          rss_kb="$(ps -o rss= -p "$pid" 2>/dev/null | tr -d ' ' || true)"
+          mem=""
+          if [[ "$rss_kb" =~ ^[0-9]+$ ]] && [ "$rss_kb" -gt 0 ]; then
+            mem=" · $((rss_kb / 1024))MB"
+          fi
+          if is_ready "$s"; then
+            printf '%s\t%s\t%s\n' "$s" "ready" "127.0.0.1:$port (pid $pid$mem)"
+          else
+            printf '%s\t%s\t%s\n' "$s" "starting" "127.0.0.1:$port (pid $pid$mem)"
+          fi
+        elif [ "$sup_state" = "STARTING" ]; then
+          printf '%s\t%s\t%s\n' "$s" "starting" ":$port (starting)"
+        elif [ "$sup_state" = "FATAL" ] || [ "$sup_state" = "BACKOFF" ]; then
+          printf '%s\t%s\t%s\n' "$s" "failed" ":$port ($sup_state)"
+        else
+          tag=""
+          is_optional_service "$s" && tag=" (optional)"
+          printf '%s\t%s\t%s\n' "$s" "stopped" ":$port$tag"
+        fi
+      done
+    } | {
+      if command -v ruby >/dev/null 2>&1 && ruby -rtty-table -rpastel -e 'exit 0' 2>/dev/null; then
+        ruby -rtty-table -rpastel -e '
+pastel = Pastel.new(enabled: $stdout.tty?)
+rows = $stdin.each_line.map do |line|
+  svc, state, details = line.chomp.split("\t", 3)
+  badge = case state
+          when "ready" then pastel.green.bold("● ready")
+          when "starting" then pastel.yellow.bold("◐ starting")
+          when "failed" then pastel.red.bold("✖ failed")
+          else pastel.dim("○ stopped")
+          end
+  [pastel.bold(svc), badge, details]
+end
+table = TTY::Table.new(header: [pastel.bold("Service"), pastel.bold("State"), pastel.bold("Details")], rows: rows)
+puts table.render($stdout.tty? ? :unicode : :ascii, padding: [0, 1])
+'
+      else
+        awk -F'\t' 'BEGIN { printf "%-10s %-10s %s\n", "Service", "State", "Details" } { printf "%-10s %-10s %s\n", $1, $2, $3 }'
+      fi
+    }
+    ;;
+  logs) tail_logs "${@:2}" ;;
+  doctor) run_doctor ;;
+  *)
+    echo "usage: flixer-stack [up|start|stop|restart|reload|status|logs|doctor] [--wait] [--local] [all|core|service...]" >&2
+    exit 1
+    ;;
+esac

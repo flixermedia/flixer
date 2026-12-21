@@ -2,7 +2,7 @@ name: Publish Coder workspace image
 
 on:
     push:
-        branches: [main]
+        branches: [main, dev]
         paths:
             - deploy/coder/build/**
             - .github/workflows/publish-coder-image.yml
@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
     docker-build:
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
         strategy:
             fail-fast: false
             matrix:
@@ -68,7 +68,7 @@ jobs:
 
     publish:
         needs: docker-build
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev'
         runs-on: ubuntu-24.04
         steps:
             - name: Set up Docker Buildx
@@ -92,8 +92,9 @@ jobs:
               run: |
                   AMD64_DIGEST="$(cat /tmp/digests/amd64)"
                   ARM64_DIGEST="$(cat /tmp/digests/arm64)"
+                  CHANNEL_TAG="$([ "${{ github.ref }}" = "refs/heads/main" ] && echo latest || echo dev)"
                   docker buildx imagetools create \
-                    -t ghcr.io/flixermedia/coder-flixer-workspace:latest \
+                    -t "ghcr.io/flixermedia/coder-flixer-workspace:${CHANNEL_TAG}" \
                     -t "ghcr.io/flixermedia/coder-flixer-workspace:${{ github.sha }}" \
                     "ghcr.io/flixermedia/coder-flixer-workspace@${AMD64_DIGEST}" \
                     "ghcr.io/flixermedia/coder-flixer-workspace@${ARM64_DIGEST}"
