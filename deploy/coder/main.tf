@@ -100,6 +100,14 @@ resource "coder_agent" "main" {
 
   startup_script_behavior = "non-blocking"
 
+  display_apps {
+    vscode                 = false
+    vscode_insiders        = false
+    web_terminal           = true
+    port_forwarding_helper = true
+    ssh_helper             = true
+  }
+
   metadata {
     display_name = "Stack"
     key          = "stack"
@@ -184,6 +192,15 @@ module "code-server" {
   agent_id = coder_agent.main.id
   folder   = "/home/coder/projects"
   order    = 1
+}
+
+module "vscode-desktop" {
+  count    = data.coder_workspace.me.start_count
+  source   = "registry.coder.com/coder/vscode-desktop/coder"
+  version  = "~> 1.0"
+  agent_id = coder_agent.main.id
+  folder   = "/home/coder/projects/flixer/flixer.code-workspace"
+  order    = 2
 }
 
 resource "docker_image" "workspace" {

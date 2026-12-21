@@ -17,6 +17,10 @@
 			"path": "../flixer-indexer"
 		},
 		{
+			"name": "flixer-fetcher",
+			"path": "../flixer-fetcher"
+		},
+		{
 			"name": "flixer-plugins",
 			"path": "../flixer-plugins"
 		},
