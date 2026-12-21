@@ -8,7 +8,7 @@ import { INDEXER_SIGNATURE_HEADER, INDEXER_TIMESTAMP_HEADER, verifyIndexerReques
 import { IndexerSettingsService } from "./indexerSettingsService.js";
 import { IndexerIntroSegmentsService, parseIntroSegmentUpdate } from "./indexerIntroSegmentsService.js";
 import { MediaItemsService, parseItemPayload, type IndexerPathRemoval } from "./mediaItemsService.js";
-import { indexerWriteLimiter } from "./workLimiter.js";
+import { indexerScanSeenLimiter, indexerWriteLimiter } from "./workLimiter.js";
 import { MediaSearchService } from "../media/mediaSearchService.js";
 import { MEDIA_ITEM_TYPES, type MediaItemType } from "../../entities/mediaItem.entity.js";
 import { PluginIndexerHostService } from "../plugins/pluginIndexerHostService.js";
@@ -25,6 +25,7 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3
 export class IndexerApiController {
 
 	private readonly writes = indexerWriteLimiter();
+	private readonly scanSeenWrites = indexerScanSeenLimiter();
 
 	constructor(
 		private readonly libraries: MediaLibrariesService,
@@ -203,7 +204,7 @@ export class IndexerApiController {
 		if (typeof request.libraryId !== "string" || !UUID_PATTERN.test(request.libraryId) || !Array.isArray(request.itemIds) || request.itemIds.length > 500 || !request.itemIds.every((id) => typeof id === "string" && UUID_PATTERN.test(id))) {
 			throw new BadRequest("Invalid scan seen request.");
 		}
-		await this.writes.run(() =>
+		await this.scanSeenWrites.run(() =>
 			this.items.markScanItemsSeen(
 				(request.libraryId as string).toLowerCase(),
 				(request.itemIds as string[]).map((id) => id.toLowerCase()),

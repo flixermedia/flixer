@@ -46,5 +46,9 @@ function positiveInt(value: string | undefined, fallback: number): number {
 }
 
 export function indexerWriteLimiter(): WorkLimiter {
-	return new WorkLimiter(positiveInt(process.env.INDEXER_MAX_WRITES, 3), positiveInt(process.env.INDEXER_MAX_QUEUED_WRITES, 200));
+	return new WorkLimiter(positiveInt(process.env.INDEXER_MAX_WRITES, 6), positiveInt(process.env.INDEXER_MAX_QUEUED_WRITES, 200));
+}
+
+export function indexerScanSeenLimiter(): WorkLimiter {
+	return new WorkLimiter(positiveInt(process.env.INDEXER_MAX_SCAN_SEEN_WRITES, 4), positiveInt(process.env.INDEXER_MAX_SCAN_SEEN_QUEUED, 500));
 }

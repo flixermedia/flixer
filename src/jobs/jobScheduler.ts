@@ -522,6 +522,7 @@ export class JobScheduler {
 		const libraries = await this.libraries.forIndexer();
 		if (libraries.length === 0) return;
 		const before = await this.indexer.request<{ scans: IndexerScanState[] }>("GET", "/api/v1/library/stats", { signal });
+		const beforeScans = new Map((before.scans ?? []).map((scan) => [scan.libraryId, scan]));
 		const previousScans = new Map((before.scans ?? []).map((scan) => [scan.libraryId, scan.startedAt]));
 		const requested = new Map<string, string | undefined>();
 		const progressByLibrary = new Map<string, IndexerScanState>();
@@ -529,6 +530,10 @@ export class JobScheduler {
 		try {
 			for (const library of libraries) {
 				if (signal.aborted) throw new Error("Scheduled indexer task was stopped.");
+				const existingScan = beforeScans.get(library.id);
+				if (id === "scan-libraries" && (existingScan?.state === "scanning" || existingScan?.state === "indexing")) {
+					continue;
+				}
 				const body = id === "scan-libraries" ? { libraryId: library.id } : id === "refresh-metadata" ? { libraryId: library.id, jobs: ["images", "descriptions"], trackProgress: true } : { libraryId: library.id, trickplayOnly: true, trackProgress: true };
 				inFlight.add(library.id);
 				let result: { queued: boolean };
