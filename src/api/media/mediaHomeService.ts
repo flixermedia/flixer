@@ -54,7 +54,6 @@ function toProfileView(row: PersonProfile): PersonProfileView | null {
 
 const ROLE_ORDER = ["artist", "actor", "director", "writer", "producer", "composer"];
 const FEATURED_COUNT = 5;
-const FEATURED_CANDIDATES = 40;
 const ROW_SIZE = 20;
 /** Item types that make up a library's top level; seasons, episodes and tracks sit beneath them. */
 const TOP_LEVEL_TYPES: MediaItemType[] = ["movie", "series", "album", "book", "audiobook", "video"];
@@ -322,19 +321,24 @@ export class MediaHomeService {
 	}
 
 	async home(userId: string, policy: AccessPolicy) {
-		const [libraries, movies, shows, albums, books, candidates, continueWatching] = await Promise.all([this.libraries(policy), this.latest(["movie"], ROW_SIZE, policy, userId), this.latest(["series"], ROW_SIZE, policy, userId), this.latest(["album"], ROW_SIZE, policy), this.latest(["book", "audiobook"], ROW_SIZE, policy, userId), this.latest(["movie", "series"], FEATURED_CANDIDATES, policy, userId), this.continueWatching(userId, policy)]);
-
-		const featured = candidates
-			.filter((item) => item.backdrop !== null)
-			.slice(0, FEATURED_COUNT)
-			.map(({ raw, ...card }) => ({ ...card, ...raw }));
-
-		const [moviesRemote, showsRemote, albumsRemote, booksRemote] = await Promise.all([
+		const [libraries, movies, shows, albums, books, continueWatching, moviesRemote, showsRemote, albumsRemote, booksRemote] = await Promise.all([
+			this.libraries(policy),
+			this.latest(["movie"], ROW_SIZE, policy, userId),
+			this.latest(["series"], ROW_SIZE, policy, userId),
+			this.latest(["album"], ROW_SIZE, policy),
+			this.latest(["book", "audiobook"], ROW_SIZE, policy, userId),
+			this.continueWatching(userId, policy),
 			loadRemoteItemsByTypes(this.dataSource, ["movie"], { limit: ROW_SIZE }),
 			loadRemoteItemsByTypes(this.dataSource, ["series"], { limit: ROW_SIZE }),
 			loadRemoteItemsByTypes(this.dataSource, ["album"], { limit: ROW_SIZE }),
 			loadRemoteItemsByTypes(this.dataSource, ["book", "audiobook"], { limit: ROW_SIZE }),
 		]);
+
+		const featured = [...movies, ...shows]
+			.filter((item) => item.backdrop !== null)
+			.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+			.slice(0, FEATURED_COUNT)
+			.map(({ raw, createdAt: _createdAt, ...card }) => ({ ...card, ...raw }));
 
 		const toHomeCard = (r: RemoteMediaItem, buddyName: string) => ({
 			id: r.id,
@@ -373,10 +377,10 @@ export class MediaHomeService {
 			libraries,
 			featured,
 			continueWatching,
-			recentMovies: mergeHomeRow(movies.map(({ raw: _raw, ...card }) => card), moviesRemote),
-			recentShows: mergeHomeRow(shows.map(({ raw: _raw, ...card }) => card), showsRemote),
-			recentAlbums: mergeHomeRow(albums.map(({ raw: _raw, ...card }) => card), albumsRemote),
-			recentBooks: mergeHomeRow(books.map(({ raw: _raw, ...card }) => card), booksRemote),
+			recentMovies: mergeHomeRow(movies.map(({ raw: _raw, createdAt: _createdAt, ...card }) => card), moviesRemote),
+			recentShows: mergeHomeRow(shows.map(({ raw: _raw, createdAt: _createdAt, ...card }) => card), showsRemote),
+			recentAlbums: mergeHomeRow(albums.map(({ raw: _raw, createdAt: _createdAt, ...card }) => card), albumsRemote),
+			recentBooks: mergeHomeRow(books.map(({ raw: _raw, createdAt: _createdAt, ...card }) => card), booksRemote),
 		};
 	}
 
@@ -2015,20 +2019,38 @@ export class MediaHomeService {
 		if (types.includes("audiobook")) query.andWhere(AUDIOBOOK_WITHOUT_BOOK_SQL);
 		this.access.restrict(query, "item", policy, { content: true });
 		if (userId) {
-			query.andWhere(
-				// RAW SQL: NOT (...) with correlated EXISTS over watch_progress and episodes
-				`NOT (
-					(item.type IN ('movie', 'video') AND EXISTS (SELECT 1 FROM watch_progress w WHERE w.user_id = :userId AND w.item_id = item.id AND w.completed = true))
-					OR (item.type = 'series'
-						AND EXISTS (SELECT 1 FROM media_items s JOIN media_items e ON e.parent_id = s.id WHERE s.parent_id = item.id AND e.type = 'episode' AND e.is_placeholder = false)
-						AND NOT EXISTS (SELECT 1 FROM media_items s JOIN media_items e ON e.parent_id = s.id
-							WHERE s.parent_id = item.id AND e.type = 'episode' AND e.is_placeholder = false
-							AND NOT EXISTS (SELECT 1 FROM watch_progress w WHERE w.user_id = :userId AND w.item_id = e.id AND w.completed = true)))
-				)`,
-				{ userId },
-			);
+			const hasMovieOrVideo = types.includes("movie") || types.includes("video");
+			const hasSeries = types.includes("series");
+			if (hasMovieOrVideo) {
+				query.andWhere(
+					// RAW SQL: exclude movies/videos marked completed in watch_progress for this user
+					`(item.type NOT IN ('movie', 'video') OR NOT EXISTS (SELECT 1 FROM watch_progress w WHERE w.user_id = :userId AND w.item_id = item.id AND w.completed = true))`,
+					{ userId },
+				);
+			}
+			if (hasSeries) {
+				query.andWhere(
+					// RAW SQL: exclude series whose non-placeholder episodes are all completed in watch_progress, scoped to series with >= 1 completed episode
+					`(item.type <> 'series' OR item.id NOT IN (
+						SELECT s.parent_id
+						FROM media_items s
+						JOIN media_items e ON e.parent_id = s.id AND e.type = 'episode' AND e.is_placeholder = false
+						LEFT JOIN watch_progress w ON w.user_id = :userId AND w.item_id = e.id AND w.completed = true
+						WHERE s.parent_id IN (
+							SELECT DISTINCT s2.parent_id
+							FROM watch_progress w2
+							JOIN media_items e2 ON e2.id = w2.item_id AND e2.type = 'episode' AND e2.is_placeholder = false
+							JOIN media_items s2 ON s2.id = e2.parent_id
+							WHERE w2.user_id = :userId AND w2.completed = true AND s2.parent_id IS NOT NULL
+						)
+						GROUP BY s.parent_id
+						HAVING count(*) = count(w.item_id)
+					))`,
+					{ userId },
+				);
+			}
 		}
-		const { entities, raw } = await query.select(["item.id", "item.type", "item.title", "item.year", "item.images", "item.updatedAt"]).addSelect("item.metadata ->> 'tagline'", "tagline").addSelect("item.metadata ->> 'overview'", "overview").addSelect("item.metadata ->> 'contentRating'", "rating").addSelect("item.metadata ->> 'runtime'", "runtime").andWhere("item.is_placeholder = false").andWhere("item.type IN (:...types)", { types }).orderBy("item.created_at", "DESC").limit(limit).getRawAndEntities();
+		const { entities, raw } = await query.select(["item.id", "item.type", "item.title", "item.year", "item.images", "item.createdAt", "item.updatedAt"]).addSelect("item.metadata ->> 'tagline'", "tagline").addSelect("item.metadata ->> 'overview'", "overview").addSelect("item.metadata ->> 'contentRating'", "rating").addSelect("item.metadata ->> 'runtime'", "runtime").andWhere("item.is_placeholder = false").andWhere("item.type IN (:...types)", { types }).orderBy("item.created_at", "DESC").limit(limit).getRawAndEntities();
 
 		return entities.map((item, index) => {
 			const row = raw[index] as {
@@ -2052,6 +2074,7 @@ export class MediaHomeService {
 			};
 			return {
 				...card,
+				createdAt: item.createdAt,
 				raw: {
 					tagline: row.tagline || null,
 					overview: row.overview || null,
