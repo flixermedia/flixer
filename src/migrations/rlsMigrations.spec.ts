@@ -8,6 +8,7 @@ import { EnableCatalogAndAdminRls1798300000046 } from "./enableCatalogAndAdminRl
 import { AddMultiServiceInvitesAndLinkedAccounts1798300000047 } from "./addMultiServiceInvitesAndLinkedAccounts1798300000047.js";
 import { CreateMusicQueue1798300000049 } from "./createMusicQueue1798300000049.js";
 import { EnableBuddyAndRadioRls1798600000001 } from "./enableBuddyAndRadioRls1798600000001.js";
+import { CreateMediaPopularity1798800000003 } from "./createMediaPopularity1798800000003.js";
 
 describe("RLS migration coverage", () => {
 	it("enables ROW LEVEL SECURITY on every entity table in ENTITIES", async () => {
@@ -27,6 +28,7 @@ describe("RLS migration coverage", () => {
 		await new AddMultiServiceInvitesAndLinkedAccounts1798300000047().up(recorder as never);
 		await new CreateMusicQueue1798300000049().up(recorder as never);
 		await new EnableBuddyAndRadioRls1798600000001().up(recorder as never);
+		await new CreateMediaPopularity1798800000003().up(recorder as never);
 
 		const entitySet = new Set<unknown>(ENTITIES);
 		const entityTables = getMetadataArgsStorage()

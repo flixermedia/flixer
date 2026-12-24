@@ -28,6 +28,7 @@ import { BuddyManagementService } from "../api/buddies/buddyManagementService.js
 import { BuddyMessagingAndCallsService } from "../api/buddies/buddyMessagingAndCallsService.js";
 import { BuddyReplayService } from "../api/buddies/buddyReplayService.js";
 import { BuddySyncService } from "../api/buddies/buddySyncService.js";
+import { PopularMediaService } from "../api/media/popularMediaService.js";
 
 const PAYMENTS_RENEWAL_JOB = "payments-renewals";
 const ANALYTICS_RETENTION_JOB = "analytics-retention";
@@ -36,11 +37,12 @@ const BUDDY_HEALTH_JOB = "buddy-health";
 const BUDDY_SYNC_JOB = "buddy-sync";
 const BUDDY_SYNC_CHUNK_JOB = "buddy-sync-chunk";
 const BUDDY_CHAT_OUTBOX_JOB = "buddy-chat-outbox";
+const POPULAR_MEDIA_REFRESH_JOB = "popular-media-refresh";
 
 const SESSION_CLEANUP_CRON = "0 * * * *";
 const PG_BOSS_CONNECTION_POOL_SIZE = 2;
 const SCHEDULER_SHUTDOWN_TIMEOUT_MS = 30_000;
-const SUPPORTED_JOB_QUEUES = new Set([SESSION_CLEANUP_JOB, PAYMENTS_RENEWAL_JOB, ANALYTICS_RETENTION_JOB, INVITE_EXPIRY_JOB, INVITE_EXTERNAL_SYNC_JOB, CLOUD_ENTITLEMENTS_SYNC_JOB, BUDDY_HEALTH_JOB, BUDDY_SYNC_JOB, BUDDY_SYNC_CHUNK_JOB, BUDDY_CHAT_OUTBOX_JOB, ...ADMIN_SCHEDULED_TASKS.map(({ queue }) => queue)]);
+const SUPPORTED_JOB_QUEUES = new Set([SESSION_CLEANUP_JOB, PAYMENTS_RENEWAL_JOB, ANALYTICS_RETENTION_JOB, INVITE_EXPIRY_JOB, INVITE_EXTERNAL_SYNC_JOB, CLOUD_ENTITLEMENTS_SYNC_JOB, BUDDY_HEALTH_JOB, BUDDY_SYNC_JOB, BUDDY_SYNC_CHUNK_JOB, BUDDY_CHAT_OUTBOX_JOB, POPULAR_MEDIA_REFRESH_JOB, ...ADMIN_SCHEDULED_TASKS.map(({ queue }) => queue)]);
 const JOB_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export interface AdminTaskRunStatus {
@@ -88,6 +90,7 @@ export class JobScheduler {
 		private readonly buddyAudit: BuddyAuditService,
 		private readonly buddySync: BuddySyncService,
 		private readonly buddyMessaging: BuddyMessagingAndCallsService,
+		private readonly popularMedia: PopularMediaService,
 	) {}
 
 	async $onInit(): Promise<void> {
@@ -223,6 +226,17 @@ export class JobScheduler {
 				await this.buddyMessaging.processPendingOutbox();
 			});
 			await boss.schedule(BUDDY_CHAT_OUTBOX_JOB, "* * * * *");
+			await boss.createQueue(POPULAR_MEDIA_REFRESH_JOB);
+			await boss.work(POPULAR_MEDIA_REFRESH_JOB, async () => {
+				const [jobError] = await tryCatch(() => this.popularMedia.refreshDailyCache());
+				if (jobError) {
+					logger().error(`Job ${POPULAR_MEDIA_REFRESH_JOB} failed.`, jobError);
+					this.sentryService.captureException(jobError);
+					throw jobError;
+				}
+			});
+			await boss.schedule(POPULAR_MEDIA_REFRESH_JOB, "0 4 * * *", undefined, { tz: "UTC" });
+			void this.popularMedia.ensureFreshCache();
 			if (!isInvitesOnlyMode()) {
 				for (const task of ADMIN_SCHEDULED_TASKS) {
 					await boss.createQueue(task.queue, { expireInSeconds: 24 * 60 * 60, retryLimit: 2 });

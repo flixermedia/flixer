@@ -487,3 +487,47 @@ describe("MediaItemsService incremental scan state", () => {
 		expect(update).toHaveBeenCalledWith(expect.objectContaining({ libraryId: "library-id" }), { lastSeenAt: expect.any(Date) });
 	});
 });
+
+describe("MediaItemsService upsert locking", () => {
+	it("uses per-item advisory lock without library-wide source-identity lock when path already exists", async () => {
+		const lockKeys: string[] = [];
+		const libraryId = "11111111-1111-4111-8111-111111111111";
+		const existing = {
+			id: "item-1",
+			libraryId,
+			type: "movie",
+			path: "/movies/Movie.mkv",
+			externalKey: "tmdb:1",
+			title: "Movie",
+			isPlaceholder: false,
+			editedFields: [],
+			providerIds: {},
+			images: [],
+			metadata: {},
+		} as unknown as MediaItem;
+		const manager = {
+			existsBy: vi.fn().mockResolvedValue(true),
+			query: vi.fn().mockImplementation((_sql: string, params: [string]) => {
+				lockKeys.push(params[0]);
+				return Promise.resolve([]);
+			}),
+			findOneBy: vi.fn().mockResolvedValue(existing),
+			save: vi.fn().mockResolvedValue(existing),
+			delete: vi.fn().mockResolvedValue({}),
+		};
+		const dataSource = {
+			transaction: (run: (mgr: never) => Promise<unknown>) => run(manager as never),
+		} as unknown as DataSource;
+		const service = new MediaItemsService(dataSource, { announceNew: vi.fn() } as never);
+
+		await service.upsert(parseItemPayload({
+			libraryId,
+			type: "movie",
+			externalKey: "tmdb:1",
+			path: "/movies/Movie.mkv",
+			metadata: { title: "Movie" },
+		}));
+
+		expect(lockKeys).toEqual([`flixer:media-item:${libraryId}:item:movie:/movies/Movie.mkv`]);
+	});
+});

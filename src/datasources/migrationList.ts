@@ -48,6 +48,7 @@ import { CreateFederatedPayments1798300000057 } from "../migrations/createFedera
 import { AddMetadataProvenance1798300000058 } from "../migrations/addMetadataProvenance1798300000058.js";
 import { CreateBuddyMediaTransfers1798300000059 } from "../migrations/createBuddyMediaTransfers1798300000059.js";
 import { AddApiKeyScopes1798400000000 } from "../migrations/addApiKeyScopes1798400000000.js";
+import { CreateMediaPopularity1798800000003 } from "../migrations/createMediaPopularity1798800000003.js";
 import { CreateMailServer1798000000000 } from "../migrations/createMailServer1798000000000.js";
 import { CreateUserAccessPolicies1798200000000 } from "../migrations/createUserAccessPolicies1798200000000.js";
 import { CreatePayments1798300000000 } from "../migrations/createPayments1798300000000.js";
@@ -270,4 +271,5 @@ export const MIGRATIONS = [
 	FixChatMembersRlsRecursion1798700000001,
 	AddRequestServiceAllowedLibraries1798800000001,
 	AddMediaItemHomeIndexes1798800000002,
+	CreateMediaPopularity1798800000003,
 ];

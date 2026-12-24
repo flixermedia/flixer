@@ -29,6 +29,7 @@ import { PaymentSignup } from "../entities/paymentSignup.entity.js";
 import { ApiKey } from "../entities/apiKey.entity.js";
 import { MediaLibrary } from "../entities/mediaLibrary.entity.js";
 import { MediaItem } from "../entities/mediaItem.entity.js";
+import { MediaPopularity } from "../entities/mediaPopularity.entity.js";
 import { NetworkShare } from "../entities/networkShare.entity.js";
 import { WatchProgress } from "../entities/watchProgress.entity.js";
 import { Favorite } from "../entities/favorite.entity.js";
@@ -219,4 +220,5 @@ export const ENTITIES = [
 	RadioPhraseCache,
 	RadioStation,
 	PersonFavorite,
+	MediaPopularity,
 ];

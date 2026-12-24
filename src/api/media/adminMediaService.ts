@@ -18,7 +18,7 @@ import { normalizeChapterTitle } from "./chapterTitles.js";
 import { normalizeWidth, resizeImage } from "./mediaImageResizer.js";
 import { appConfig } from "../../config/store/appConfig.js";
 import { dataPath } from "../../config/dataPath.js";
-import { deleteUpload, detectImageType, MANUAL_PROVIDER, MAX_MEDIA_IMAGE_BYTES, mimeForUpload, readUpload, saveUpload, UPLOAD_PREFIX, uploadFilename } from "./mediaImageStorage.js";
+import { deleteUpload, detectImageType, MANUAL_PROVIDER, MAX_MEDIA_IMAGE_BYTES, mimeForUpload, readLocalImage, readUpload, saveUpload, UPLOAD_PREFIX, uploadFilename } from "./mediaImageStorage.js";
 
 const MEDIA_IMAGE_TYPES = ["poster", "backdrop", "logo", "banner", "thumb", "disc", "back"] as const;
 const MAX_IMAGES_PER_ITEM = 60;
@@ -388,6 +388,10 @@ export class AdminMediaService {
 				throw new NotFound("Image not found.");
 			}
 			return { data, mime };
+		}
+		const local = await readLocalImage(path);
+		if (local) {
+			return local;
 		}
 		const { data, contentType } = await this.indexer.fetchImage(path);
 		return { data, mime: contentType };

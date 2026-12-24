@@ -295,20 +295,35 @@ export class MediaItemsService {
 				throw new NotFound("Media library not found.");
 			}
 
-			// Serializing identity decisions within a library prevents two sources claiming the same key.
-			await this.lock(manager, payload.libraryId, "source-identity");
+			// Lock only this item's path/type on the fast path so concurrent probes/metadata updates
+			// in the same library don't serialize behind one library-wide advisory lock.
+			await this.lock(manager, payload.libraryId, `item:${payload.type}:${payload.path}`);
 
 			// Exact source paths take precedence over a provider key shared by different sources.
-			const byKey = await manager.findOneBy(MediaItem, {
-				libraryId: payload.libraryId,
-				externalKey: payload.externalKey,
-			});
-			const byPath = await manager.findOneBy(MediaItem, {
+			let byPath = await manager.findOneBy(MediaItem, {
 				libraryId: payload.libraryId,
 				path: payload.path,
 				type: payload.type,
 			});
+			let byKey = await manager.findOneBy(MediaItem, {
+				libraryId: payload.libraryId,
+				externalKey: payload.externalKey,
+			});
 			let item = byPath;
+			if (!byPath && !payload.updateFields?.length) {
+				// Serialize library-wide only when reconciling an unseen path that may be a move or relative-key match.
+				await this.lock(manager, payload.libraryId, "source-identity");
+				byPath = await manager.findOneBy(MediaItem, {
+					libraryId: payload.libraryId,
+					path: payload.path,
+					type: payload.type,
+				});
+				byKey = await manager.findOneBy(MediaItem, {
+					libraryId: payload.libraryId,
+					externalKey: payload.externalKey,
+				});
+				item = byPath;
+			}
 			const moved = byKey?.type === payload.type && !byKey.isPlaceholder && byKey.path !== payload.path && !payload.updateFields?.length && (!byPath || byPath.isPlaceholder) && matchesManualProviderIds(byKey, payload.providerIds) && (await sameAvailableRoot(byKey, payload)) && !(await pathMissing(payload.path)) && (await pathMissing(byKey.path));
 			if (moved && byPath && byKey) {
 				await manager.update(MediaItem, { parentId: byPath.id }, { parentId: byKey.id });

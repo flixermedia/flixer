@@ -1,4 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import sharp from "sharp";
 import type { DataSource } from "typeorm";
 import type { IndexerClient } from "../indexer/indexerClient.js";
@@ -29,6 +32,32 @@ describe("AdminMediaService", () => {
 		const second = await service.image(item.id, 0, 64);
 		expect(fetchImage).toHaveBeenCalledTimes(2);
 		expect(second.data.equals(first.data)).toBe(false);
+	});
+
+	it("reads local image files directly without calling the indexer when accessible on disk", async () => {
+		const dir = await mkdtemp(join(tmpdir(), "flixer-local-img-"));
+		try {
+			const filePath = join(dir, "poster.png");
+			const png = await sharp({ create: { width: 128, height: 128, channels: 3, background: { r: 10, g: 20, b: 30 } } })
+				.png()
+				.toBuffer();
+			await writeFile(filePath, png);
+			const item = {
+				id: "00000000-0000-4000-8000-000000000009",
+				images: [{ path: filePath }],
+				updatedAt: new Date("2026-01-01T00:00:00Z"),
+			} as MediaItem;
+			const fetchImage = vi.fn();
+			const dataSource = { getRepository: () => ({ findOneBy: vi.fn().mockResolvedValue(item) }) } as unknown as DataSource;
+			const service = new AdminMediaService(dataSource, { fetchImage } as unknown as IndexerClient);
+
+			const result = await service.image(item.id, 0);
+			expect(fetchImage).not.toHaveBeenCalled();
+			expect(result.mime).toBe("image/png");
+			expect(result.data.equals(png)).toBe(true);
+		} finally {
+			await rm(dir, { recursive: true, force: true });
+		}
 	});
 
 	it("finds matching source conflicts only within the item's library and type", async () => {

@@ -2,7 +2,8 @@ import { Injectable, logger } from "@tsed/di";
 import { BadGateway, BadRequest, NotFound, ServiceUnavailable } from "@tsed/exceptions";
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, rename, rm, stat, unlink } from "node:fs/promises";
+import { access, mkdir, mkdtemp, rename, rm, stat, unlink } from "node:fs/promises";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { dataPath } from "../../config/dataPath.js";
@@ -12,6 +13,10 @@ const MAX_BYTES = 250 * 1024 * 1024;
 const TIMEOUT_MS = 180_000;
 const MAX_CONCURRENT = 2;
 const MAX_PENDING = 100;
+const REMOTE_URL_MAX_TTL_MS = 4 * 60 * 60 * 1000;
+const REMOTE_URL_FALLBACK_TTL_MS = 10 * 60 * 1000;
+const REMOTE_URL_EXPIRY_MARGIN_MS = 5 * 60 * 1000;
+const MAX_REMOTE_URL_CACHE = 500;
 export const TRAILER_ROOT_ID = "flixer-trailers";
 
 /** Storage and remote resolution for trailers. */
@@ -19,8 +24,33 @@ export const TRAILER_ROOT_ID = "flixer-trailers";
 export class TrailerCacheService {
 
 	private readonly pending = new Map<string, Promise<void>>();
+	private readonly remoteUrlPending = new Map<string, Promise<string>>();
+	private readonly remoteUrlCache = new Map<string, { url: string; expiresAtMs: number }>();
 	private readonly waiters: Array<() => void> = [];
 	private active = 0;
+	private ytDlpBin: string | null = null;
+
+	private async resolveYtDlp(): Promise<string> {
+		if (this.ytDlpBin) return this.ytDlpBin;
+		const configured = process.env.YT_DLP_PATH?.trim();
+		const candidates = [
+			configured,
+			join(homedir(), ".local", "bin", "yt-dlp"),
+			"/usr/local/bin/yt-dlp",
+			"/usr/bin/yt-dlp",
+		].filter((value): value is string => Boolean(value));
+		for (const candidate of candidates) {
+			try {
+				await access(candidate);
+				this.ytDlpBin = candidate;
+				return candidate;
+			} catch {
+				// Try next candidate.
+			}
+		}
+		this.ytDlpBin = "yt-dlp";
+		return "yt-dlp";
+	}
 
 	private relativeTrailerPath(id: string, tmdbId: string, rootId?: string | null, relativePath?: string | null): string {
 		if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) || !/^[1-9]\d*$/.test(tmdbId)) {
@@ -94,9 +124,33 @@ export class TrailerCacheService {
 
 	async remoteUrl(key: string): Promise<string> {
 		if (!/^[A-Za-z0-9_-]{11}$/.test(key)) throw new BadRequest("Invalid trailer video ID.");
+		const now = Date.now();
+		const cached = this.remoteUrlCache.get(key);
+		if (cached && cached.expiresAtMs > now) {
+			return cached.url;
+		}
+		if (cached) {
+			this.remoteUrlCache.delete(key);
+		}
+		const inflight = this.remoteUrlPending.get(key);
+		if (inflight) {
+			return inflight;
+		}
+		const lookup = this.resolveRemoteUrl(key);
+		this.remoteUrlPending.set(key, lookup);
+		try {
+			return await lookup;
+		} finally {
+			this.remoteUrlPending.delete(key);
+		}
+	}
+
+	private async resolveRemoteUrl(key: string): Promise<string> {
 		let stdout: string;
 		try {
-			({ stdout } = await execFileAsync("yt-dlp", ["--ignore-config", "--no-playlist", "--no-cache-dir", "--js-runtimes", "node", "--match-filter", "duration <= 1200 & !is_live", "--get-url", "-f", "b[ext=mp4][vcodec^=avc1][acodec^=mp4a]/b[ext=mp4]/b", "--", `https://www.youtube.com/watch?v=${key}`], { timeout: 30_000, maxBuffer: 1024 * 1024 }));
+			const ytDlp = await this.resolveYtDlp();
+			const cacheDir = dataPath("cache", "yt-dlp");
+			({ stdout } = await execFileAsync(ytDlp, ["--ignore-config", "--no-playlist", "--cache-dir", cacheDir, "--js-runtimes", "node", "--match-filter", "duration <= 1200 & !is_live", "--get-url", "-f", "b[ext=mp4][vcodec^=avc1][acodec^=mp4a]/b[ext=mp4]/b", "--", `https://www.youtube.com/watch?v=${key}`], { timeout: 30_000, maxBuffer: 1024 * 1024 }));
 		} catch (error) {
 			logger().warn("Could not resolve a remote trailer.", error);
 			if ((error as NodeJS.ErrnoException).code === "ENOENT") {
@@ -114,6 +168,16 @@ export class TrailerCacheService {
 		if (url.protocol !== "https:" || url.username || url.password || url.port || !url.hostname.endsWith(".googlevideo.com") || raw.length > 3500) {
 			throw new BadGateway("The trailer provider returned an unsupported video URL.");
 		}
+		const expireSec = Number(url.searchParams.get("expire"));
+		const now = Date.now();
+		const expiresAtMs = Number.isFinite(expireSec) && expireSec > 0
+			? Math.min(now + REMOTE_URL_MAX_TTL_MS, Math.max(now + 60_000, expireSec * 1000 - REMOTE_URL_EXPIRY_MARGIN_MS))
+			: now + REMOTE_URL_FALLBACK_TTL_MS;
+		if (this.remoteUrlCache.size >= MAX_REMOTE_URL_CACHE) {
+			const oldest = this.remoteUrlCache.keys().next().value;
+			if (oldest !== undefined) this.remoteUrlCache.delete(oldest);
+		}
+		this.remoteUrlCache.set(key, { url: raw, expiresAtMs });
 		return raw;
 	}
 
@@ -125,7 +189,9 @@ export class TrailerCacheService {
 		try {
 			const output = join(temp, "trailer.mp4");
 			try {
-				await execFileAsync("yt-dlp", ["--ignore-config", "--no-playlist", "--no-cache-dir", "--no-progress", "--js-runtimes", "node", "--match-filter", "duration <= 1200 & !is_live", "--max-filesize", String(MAX_BYTES), "--merge-output-format", "mp4", "-f", "bv*[ext=mp4][vcodec^=avc1][height<=1080]+ba[ext=m4a][acodec^=mp4a]/b[ext=mp4][vcodec^=avc1][acodec^=mp4a]", "-o", output, "--", `https://www.youtube.com/watch?v=${key}`], { timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024 });
+				const ytDlp = await this.resolveYtDlp();
+				const cacheDir = dataPath("cache", "yt-dlp");
+				await execFileAsync(ytDlp, ["--ignore-config", "--no-playlist", "--cache-dir", cacheDir, "--no-progress", "--js-runtimes", "node", "--match-filter", "duration <= 1200 & !is_live", "--max-filesize", String(MAX_BYTES), "--merge-output-format", "mp4", "-f", "bv*[ext=mp4][vcodec^=avc1][height<=1080]+ba[ext=m4a][acodec^=mp4a]/b[ext=mp4][vcodec^=avc1][acodec^=mp4a]", "-o", output, "--", `https://www.youtube.com/watch?v=${key}`], { timeout: TIMEOUT_MS, maxBuffer: 1024 * 1024 });
 			} catch (error) {
 				throw new BadGateway(`Trailer download failed: ${error instanceof Error ? error.message : "unknown error"}`);
 			}

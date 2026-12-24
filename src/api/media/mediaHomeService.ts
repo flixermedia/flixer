@@ -8,6 +8,8 @@ import { DefaultDataSource } from "../../datasources/defaultDataSource.datasourc
 import { rlsRepo } from "../../datasources/rlsContext.js";
 import { MediaCredit, personIdOf } from "../../entities/mediaCredit.entity.js";
 import { MediaItem, type MediaItemType } from "../../entities/mediaItem.entity.js";
+import { MediaPopularity } from "../../entities/mediaPopularity.entity.js";
+import { popularityOrderSql } from "./popularMediaService.js";
 import { MediaLibrary } from "../../entities/mediaLibrary.entity.js";
 import { MediaSearchLyrics } from "../../entities/mediaSearch.entity.js";
 import { PersonProfile, type PersonExternalCredit } from "../../entities/personProfile.entity.js";
@@ -17,6 +19,7 @@ import { IndexerClient } from "../indexer/indexerClient.js";
 import { ThemesService } from "../themes/themesService.js";
 import { MediaSearchService } from "./mediaSearchService.js";
 import { normalizeWidth, resizeImage } from "./mediaImageResizer.js";
+import { readLocalPersonImage } from "./mediaImageStorage.js";
 import { allowedPersonImage, fetchPersonImage } from "./personImages.js";
 import { BuddyServer } from "../../entities/buddyServer.entity.js";
 import { RemoteMediaItem } from "../../entities/remoteMediaItem.entity.js";
@@ -321,13 +324,19 @@ export class MediaHomeService {
 	}
 
 	async home(userId: string, policy: AccessPolicy) {
-		const [libraries, movies, shows, albums, books, continueWatching, moviesRemote, showsRemote, albumsRemote, booksRemote] = await Promise.all([
+		const candidateLimit = ROW_SIZE * 2;
+		const [libraries, movies, shows, albums, books, popularMovies, popularShows, popularAlbums, popularBooks, continueWatching, watchLaterRows, moviesRemote, showsRemote, albumsRemote, booksRemote] = await Promise.all([
 			this.libraries(policy),
-			this.latest(["movie"], ROW_SIZE, policy, userId),
-			this.latest(["series"], ROW_SIZE, policy, userId),
-			this.latest(["album"], ROW_SIZE, policy),
-			this.latest(["book", "audiobook"], ROW_SIZE, policy, userId),
+			this.latest(["movie"], candidateLimit, policy, userId),
+			this.latest(["series"], candidateLimit, policy, userId),
+			this.latest(["album"], candidateLimit, policy),
+			this.latest(["book", "audiobook"], candidateLimit, policy, userId),
+			this.popular(["movie"], candidateLimit, policy, userId),
+			this.popular(["series"], candidateLimit, policy, userId),
+			this.popular(["album"], candidateLimit, policy, userId),
+			this.popular(["book", "audiobook"], candidateLimit, policy, userId, AUDIOBOOK_WITHOUT_BOOK_SQL),
 			this.continueWatching(userId, policy),
+			this.dataSource.query<Array<{ item_id: string }>>("SELECT item_id FROM watch_later_items WHERE user_id = $1", [userId]),
 			loadRemoteItemsByTypes(this.dataSource, ["movie"], { limit: ROW_SIZE }),
 			loadRemoteItemsByTypes(this.dataSource, ["series"], { limit: ROW_SIZE }),
 			loadRemoteItemsByTypes(this.dataSource, ["album"], { limit: ROW_SIZE }),
@@ -358,13 +367,25 @@ export class MediaHomeService {
 			sources: [{ kind: "buddy" as const, label: buddyName, itemId: r.id, buddyServerId: r.buddyServerId, remoteItemId: r.remoteItemId }],
 		});
 
+		const seenHomeIds = new Set<string>(watchLaterRows.map((row) => row.item_id));
+		const takeUnique = <T extends { id: string }>(list: T[]): T[] => {
+			const out: T[] = [];
+			for (const entry of list) {
+				if (seenHomeIds.has(entry.id)) continue;
+				seenHomeIds.add(entry.id);
+				out.push(entry);
+				if (out.length >= ROW_SIZE) break;
+			}
+			return out;
+		};
+
 		const mergeHomeRow = <T extends { id: string; type: MediaItemType; title: string; year: number | null; poster: number | null; imageVersion?: Date | null; updatedAt: Date }>(
 			localRows: T[],
 			remote: { items: RemoteMediaItem[]; buddyMap: Map<string, BuddyServer> },
 		) => {
 			const mappedLocal = localRows.map((c) => ({ ...c, imageVersion: c.updatedAt, genres: [] as string[], overview: null, runtimeMinutes: null, rating: null }));
 			const merged = mergeCardsWithRemoteItems(mappedLocal, remote.items, remote.buddyMap);
-			return merged.slice(0, ROW_SIZE).map((entry) => {
+			return takeUnique(merged).map((entry) => {
 				if (entry.sources?.[0]?.kind === "buddy" && !("backdrop" in entry)) {
 					const r = remote.items.find((x) => x.id === entry.id)!;
 					return toHomeCard(r, entry.sources[0].label);
@@ -373,14 +394,31 @@ export class MediaHomeService {
 			});
 		};
 
+		const mapPopularRow = (cards: HomeCard[]) =>
+			takeUnique(cards).map((card) => ({ ...card, imageVersion: card.updatedAt, genres: [] as string[], overview: null, runtimeMinutes: null, rating: null }));
+
+		// Popular rows are claimed before recent rows so each item appears at most once across home rows (continueWatching is exempt).
+		const popularMoviesRow = mapPopularRow(popularMovies);
+		const recentMoviesRow = mergeHomeRow(movies.map(({ raw: _raw, createdAt: _createdAt, ...card }) => card), moviesRemote);
+		const popularShowsRow = mapPopularRow(popularShows);
+		const recentShowsRow = mergeHomeRow(shows.map(({ raw: _raw, createdAt: _createdAt, ...card }) => card), showsRemote);
+		const popularAlbumsRow = mapPopularRow(popularAlbums);
+		const recentAlbumsRow = mergeHomeRow(albums.map(({ raw: _raw, createdAt: _createdAt, ...card }) => card), albumsRemote);
+		const popularBooksRow = mapPopularRow(popularBooks);
+		const recentBooksRow = mergeHomeRow(books.map(({ raw: _raw, createdAt: _createdAt, ...card }) => card), booksRemote);
+
 		return {
 			libraries,
 			featured,
 			continueWatching,
-			recentMovies: mergeHomeRow(movies.map(({ raw: _raw, createdAt: _createdAt, ...card }) => card), moviesRemote),
-			recentShows: mergeHomeRow(shows.map(({ raw: _raw, createdAt: _createdAt, ...card }) => card), showsRemote),
-			recentAlbums: mergeHomeRow(albums.map(({ raw: _raw, createdAt: _createdAt, ...card }) => card), albumsRemote),
-			recentBooks: mergeHomeRow(books.map(({ raw: _raw, createdAt: _createdAt, ...card }) => card), booksRemote),
+			recentMovies: recentMoviesRow,
+			recentShows: recentShowsRow,
+			recentAlbums: recentAlbumsRow,
+			recentBooks: recentBooksRow,
+			popularMovies: popularMoviesRow,
+			popularShows: popularShowsRow,
+			popularAlbums: popularAlbumsRow,
+			popularBooks: popularBooksRow,
 		};
 	}
 
@@ -993,6 +1031,13 @@ export class MediaHomeService {
 			query.orderBy("COALESCE(item.sort_title, item.title)", "ASC");
 		} else if (sort === "year") {
 			query.orderBy("item.year", "DESC", "NULLS LAST").addOrderBy("item.title", "ASC");
+		} else if (sort === "popular") {
+			query
+				.leftJoin(MediaPopularity, "pop", "pop.item_id = item.id")
+				.setParameter("popUserId", policy.userId)
+				.orderBy(popularityOrderSql("item", "pop", "popUserId"), "DESC")
+				.addOrderBy("item.created_at", "DESC")
+				.addOrderBy("item.title", "ASC");
 		} else {
 			query.orderBy("item.created_at", "DESC").addOrderBy("item.title", "ASC");
 		}
@@ -1036,7 +1081,13 @@ export class MediaHomeService {
 		const count = await query.clone().select("COUNT(DISTINCT credit.person_id)", "total").groupBy().getRawOne<{ total: string }>();
 		if (sort === "title") query.orderBy("MIN(credit.name)", "ASC");
 		else if (sort === "year") query.orderBy("MAX(item.year)", "DESC", "NULLS LAST").addOrderBy("MIN(credit.name)", "ASC");
-		else query.orderBy("MAX(item.created_at)", "DESC").addOrderBy("MIN(credit.name)", "ASC");
+		else if (sort === "popular") {
+			query
+				.leftJoin(MediaPopularity, "pop", "pop.item_id = item.id")
+				.setParameter("popUserId", policy.userId)
+				.orderBy(`MAX(${popularityOrderSql("item", "pop", "popUserId")})`, "DESC")
+				.addOrderBy("MIN(credit.name)", "ASC");
+		} else query.orderBy("MAX(item.created_at)", "DESC").addOrderBy("MIN(credit.name)", "ASC");
 		query.addOrderBy("credit.person_id", "ASC");
 		const rows = await query.offset(offset).limit(limit).getRawMany<{ id: string; name: string; albumCount: string }>();
 		const albums =
@@ -1876,8 +1927,13 @@ export class MediaHomeService {
 		};
 		const profile = await this.dataSource.getRepository(PersonProfile).findOneBy({ personId: id.toLowerCase() });
 		if (profile?.image === `local:${id.toLowerCase()}`) {
+			const personId = id.toLowerCase();
 			try {
-				return await resizeImage(() => this.indexer.getCachedPersonImage(id.toLowerCase()), `person:local:${id.toLowerCase()}:${profile.fetchedAt.getTime()}`, normalizeWidth(width));
+				return await resizeImage(
+					async () => (await readLocalPersonImage(personId)) ?? this.indexer.getCachedPersonImage(personId),
+					`person:local:${personId}:${profile.fetchedAt.getTime()}`,
+					normalizeWidth(width),
+				);
 			} catch (error) {
 				lastError = error;
 			}
@@ -1940,6 +1996,27 @@ export class MediaHomeService {
 			...(item.type === "track" ? { lyricsStatus: lyricsStatusById.get(item.id) ?? "none" } : {}),
 			updatedAt: item.updatedAt,
 		};
+	}
+
+	private async popular(types: MediaItemType[], limit: number, policy: AccessPolicy, userId: string, extraWhere?: string): Promise<HomeCard[]> {
+		const query = this.dataSource
+			.getRepository(MediaItem)
+			.createQueryBuilder("item")
+			.leftJoin(MediaPopularity, "pop", "pop.item_id = item.id")
+			.select(["item.id", "item.type", "item.title", "item.year", "item.images", "item.updatedAt"])
+			.where("item.is_placeholder = false")
+			.andWhere("item.type IN (:...types)", { types })
+			.setParameter("popUserId", userId)
+			.orderBy(popularityOrderSql("item", "pop", "popUserId"), "DESC")
+			.addOrderBy("item.created_at", "DESC")
+			.addOrderBy("item.title", "ASC")
+			.limit(limit);
+		if (extraWhere) query.andWhere(extraWhere);
+		const items = await this.access.restrict(query, "item", policy).getMany();
+		return this.access.shape(
+			policy,
+			items.map((item) => this.toCard(item)),
+		);
 	}
 
 	private async libraries(policy: AccessPolicy): Promise<HomeLibrary[]> {

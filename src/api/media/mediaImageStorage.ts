@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmod, mkdir, readFile, stat, unlink, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { detectAvatarType, type AvatarType } from "../auth/avatar/avatarStorage.js";
 import { dataPath } from "../../config/dataPath.js";
 
@@ -10,6 +10,15 @@ export const UPLOAD_PREFIX = "upload:";
 
 const FILENAME_PATTERN = /^[0-9a-f]{32}\/manual\/[0-9a-f-]{36}-[0-9a-f]{16}\.(png|jpg|webp|gif)$/;
 const MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
+const LOCAL_IMAGE_MIME: Record<string, string> = {
+	".jpg": "image/jpeg",
+	".jpeg": "image/jpeg",
+	".png": "image/png",
+	".webp": "image/webp",
+	".gif": "image/gif",
+};
+const MAX_LOCAL_IMAGE_BYTES = 25 * 1024 * 1024;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function mediaKey(rootId: string, relativePath: string): string {
 
@@ -82,5 +91,53 @@ export async function deleteUpload(filename: string | null): Promise<void> {
 		const [key, , name] = filename.split("/");
 		await unlink(join(getMediaImageDirectory(key), name)).catch(() => undefined);
 	}
+
+}
+
+async function readImageFile(filePath: string, mime: string): Promise<{ data: Buffer; mime: string } | null> {
+
+	const info = await stat(filePath).catch(() => null);
+	if (!info || !info.isFile() || info.size <= 0 || info.size > MAX_LOCAL_IMAGE_BYTES) {
+		return null;
+	}
+	const data = await readFile(filePath).catch(() => null);
+	return data ? { data, mime } : null;
+
+}
+
+/** Reads an indexed artwork file directly from disk when accessible, returning null to allow indexer fallback. */
+export async function readLocalImage(path: string): Promise<{ data: Buffer; mime: string } | null> {
+
+	const mime = LOCAL_IMAGE_MIME[extname(path).toLowerCase()];
+	if (!path || !mime) {
+		return null;
+	}
+	const candidates = isAbsolute(path) ? [path] : Array.from(new Set([dataPath(path), resolve(path)]));
+	for (const candidate of candidates) {
+		const loaded = await readImageFile(candidate, mime);
+		if (loaded) {
+			return loaded;
+		}
+	}
+	return null;
+
+}
+
+/** Reads a cached person photo from the shared cache directory when accessible, returning null to allow indexer fallback. */
+export async function readLocalPersonImage(personId: string): Promise<{ data: Buffer; mime: string } | null> {
+
+	if (!UUID_PATTERN.test(personId)) {
+		return null;
+	}
+	const cacheRoots = Array.from(new Set([process.env.CACHE_PATH?.trim(), dataPath("cache")].filter((value): value is string => Boolean(value)).map((value) => resolve(value))));
+	for (const root of cacheRoots) {
+		for (const [ext, mime] of Object.entries(LOCAL_IMAGE_MIME)) {
+			const loaded = await readImageFile(join(root, "providers", "people", `${personId}${ext}`), mime);
+			if (loaded) {
+				return loaded;
+			}
+		}
+	}
+	return null;
 
 }
