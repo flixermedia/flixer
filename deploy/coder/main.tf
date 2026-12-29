@@ -371,6 +371,10 @@ LOCALE_EOF
 export PATH="/usr/local/go/bin:$HOME/go/bin:$PATH"
 GO_PATH_EOF
 
+      # Allow unprivileged users (coder) to run ping inside Debian 13 LXC
+      printf 'net.ipv4.ping_group_range = 0 65535\n' > /etc/sysctl.d/99-ping.conf
+      sysctl -q -w net.ipv4.ping_group_range="0 65535" || true
+
       # Meilisearch systemd unit (uses APP_SECRET once setup.sh creates it)
       cat > /etc/systemd/system/meilisearch.service <<'MEILI_EOF'
 [Unit]
