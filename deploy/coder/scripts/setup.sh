@@ -101,7 +101,9 @@ PASSKEY_ORIGINS=$PUBLIC_URL
 DATA_DIR=$ROOT/flixer-data
 MEDIA_PATH=$ROOT/flixer-data/media
 STREAM_MEDIA_ROOT=$ROOT/flixer-data/media
-MEILISEARCH_URL=http://meilisearch:7700
+MEILISEARCH_URL=http://127.0.0.1:7700
+DATABASE_URL=postgres://flixer:flixer@127.0.0.1:5432/flixer
+REDIS_URL=redis://127.0.0.1:6379
 SMB_MOUNT_SUDO=true
 FLIXER_AI_URL=http://localhost:8094
 EOF
@@ -139,9 +141,9 @@ else
   printf 'FLIXER_AI_URL=http://localhost:8094\n' >> "$ROOT/flixer/.env"
 fi
 if grep -q '^MEILISEARCH_URL=' "$ROOT/flixer/.env"; then
-  sed -i 's|^MEILISEARCH_URL=.*|MEILISEARCH_URL=http://meilisearch:7700|' "$ROOT/flixer/.env"
+  sed -i 's|^MEILISEARCH_URL=.*|MEILISEARCH_URL=http://127.0.0.1:7700|' "$ROOT/flixer/.env"
 else
-  printf 'MEILISEARCH_URL=http://meilisearch:7700\n' >> "$ROOT/flixer/.env"
+  printf 'MEILISEARCH_URL=http://127.0.0.1:7700\n' >> "$ROOT/flixer/.env"
 fi
 
 # The AI process runs in the workspace alongside the API. Keep the model cache on the persistent data volume.
@@ -172,11 +174,18 @@ set_managed_env "$ROOT/flixer-ai/.env" FLIXER_INTERNAL_TOKEN_FILE "$HOME/.flixer
 if ! grep -q '^UPDATER_URL=' "$ROOT/flixer/.env"; then
   printf 'UPDATER_URL=http://127.0.0.1:8093\n' >> "$ROOT/flixer/.env"
 fi
+if ! grep -q '^DATABASE_URL=' "$ROOT/flixer/.env"; then
+  printf 'DATABASE_URL=postgres://flixer:flixer@127.0.0.1:5432/flixer\n' >> "$ROOT/flixer/.env"
+fi
+if ! grep -q '^REDIS_URL=' "$ROOT/flixer/.env"; then
+  printf 'REDIS_URL=redis://127.0.0.1:6379\n' >> "$ROOT/flixer/.env"
+fi
 
 cat > "$HOME/bin/flixer-stack" <<'EOS'
 #!/usr/bin/env bash
 # Usage: flixer-stack [start|stop|restart|status|logs|doctor] [options] [all|service...]
 set -uo pipefail
+export PATH="/usr/local/go/bin:$HOME/go/bin:$PATH"
 ROOT="$HOME/projects"
 RUN="$HOME/.flixer-run"
 RUN_LOGS="$RUN/logs"
@@ -269,7 +278,7 @@ find_pids() {
     [ "$pid" = "$tracked" ] && continue
     [ "$(readlink "$p/cwd" 2>/dev/null)" = "$dir" ] || continue
     args="$(tr '\0' ' ' < "$p/cmdline" 2>/dev/null)"
-    [[ "$args" =~ $pat ]] && echo "$pid"
+    [[ "$args" =~ $pat ]] && { echo "$pid" 2>/dev/null || return 0; }
   done
 }
 
@@ -419,7 +428,7 @@ each_parallel() {
 }
 
 format_logs() {
-  ruby -rjson -rtty-logger -rpastel -e '
+  ruby -E UTF-8 -rjson -rtty-logger -rpastel -e '
 $stdout.sync = true
 Encoding.default_external = Encoding::UTF_8
 tty = $stdout.tty?
@@ -624,7 +633,7 @@ tail_logs() {
 run_doctor() {
   local ok=0
   echo "=== Flixer Stack Doctor ==="
-  for dep in "postgres:5432" "redis:6379" "meilisearch:7700"; do
+  for dep in "127.0.0.1:5432" "127.0.0.1:6379" "127.0.0.1:7700"; do
     local host="${dep%%:*}" port="${dep##*:}"
     if (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null; then
       echo "[ok] $host:$port reachable"
@@ -718,7 +727,7 @@ case "${1:-status}" in
         printf '%s\t%s\t%s\n' "$s" "stopped" ":$port"
       fi
     done
-  } | ruby -rtty-table -rpastel -e '
+  } | ruby -E UTF-8 -rtty-table -rpastel -e '
 pastel = Pastel.new(enabled: $stdout.tty?)
 rows = $stdin.each_line.map do |line|
   svc, state, details = line.chomp.split("\t", 3)
@@ -783,9 +792,9 @@ command -v ping >/dev/null 2>&1 || { sudo apt-get update -qq && sudo apt-get ins
 # The indexer and streamer run inside this workspace, so their service names resolve to it (as in Compose).
 grep -qE '(^|[[:space:]])indexer([[:space:]]|$)' /etc/hosts || echo "127.0.0.1 indexer streamer" | sudo tee -a /etc/hosts >/dev/null
 
-# Wait for the sidecars, then start.
+# Wait for local services, then start.
 for _ in $(seq 1 60); do
-  pg_isready -h postgres -U flixer -q && redis-cli -h redis ping >/dev/null 2>&1 && break
+  pg_isready -h 127.0.0.1 -U flixer -q && redis-cli -h 127.0.0.1 ping >/dev/null 2>&1 && break
   sleep 1
 done
 

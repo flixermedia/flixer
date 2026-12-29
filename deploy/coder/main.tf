@@ -3,37 +3,64 @@ terraform {
     coder = {
       source = "coder/coder"
     }
-    docker = {
-      source = "kreuzwerker/docker"
+    proxmox = {
+      source = "bpg/proxmox"
+    }
+    tls = {
+      source = "hashicorp/tls"
+    }
+    random = {
+      source = "hashicorp/random"
     }
   }
 }
 
-provider "docker" {}
-
-variable "tailscale_auth_key" {
+variable "proxmox_api_url" {
   type        = string
-  description = "Tailscale auth key used to join each workspace to the tailnet."
+  description = "Proxmox VE API URL (e.g. https://192.168.0.3:8006/)."
+  default     = "https://192.168.0.3:8006/"
+}
+
+variable "proxmox_api_token" {
+  type        = string
+  description = "Proxmox VE API token (user@realm!tokenid=secret)."
   sensitive   = true
 }
 
-variable "smb_password" {
+variable "proxmox_node" {
   type        = string
-  description = "Password for the coder account on the workspace SMB share."
-  sensitive   = true
+  description = "Proxmox node name where workspace LXC containers are created."
+  default     = "pve"
 }
 
-variable "workspace_image" {
+variable "proxmox_datastore" {
   type        = string
-  description = "Prebuilt workspace image to pull instead of building build/Dockerfile on the provisioner, e.g. ghcr.io/flixermedia/coder-flixer-workspace:latest. Leave empty to build locally."
-  default     = ""
+  description = "Proxmox datastore ID for workspace LXC rootfs."
+  default     = "ssd"
+}
+
+variable "proxmox_template" {
+  type        = string
+  description = "Proxmox LXC OS template ID."
+  default     = "local:vztmpl/debian-13-standard_13.6-1_amd64.tar.zst"
+}
+
+variable "proxmox_bridge" {
+  type        = string
+  description = "Proxmox network bridge for workspace LXC containers."
+  default     = "vmbr1"
+}
+
+provider "proxmox" {
+  endpoint  = var.proxmox_api_url
+  api_token = var.proxmox_api_token
+  insecure  = true
 }
 
 data "coder_provisioner" "me" {}
 data "coder_workspace" "me" {}
 data "coder_workspace_owner" "me" {}
 
-# Uses the GitHub external auth provider (id "github") of the Coder deployment when it is configured; the owner links their account once.
 data "coder_external_auth" "github" {
   id       = "github"
   optional = true
@@ -42,7 +69,7 @@ data "coder_external_auth" "github" {
 data "coder_parameter" "git_base_url" {
   name         = "git_base_url"
   display_name = "Git base URL"
-  description  = "Where Flixer repositories, including flixer-logger, are cloned from."
+  description  = "Where flixer, flixer-web, flixer-indexer, flixer-streamer and flixer-docs are cloned from."
   type         = "string"
   default      = "https://github.com/flixermedia"
   mutable      = false
@@ -51,25 +78,51 @@ data "coder_parameter" "git_base_url" {
 data "coder_parameter" "public_url" {
   name         = "public_url"
   display_name = "Public URL of the web app"
-  description  = "Browser address of the workspace's \"Flixer\" app, e.g. https://web--main--my-workspace--me.coder.example.com. Used for links, passkeys and CORS. Leave empty for http://localhost:5175 (port-forward)."
+  description  = "Browser address of the workspace's \"Flixer\" app, e.g. https://web--main--my-workspace--me.coder.gitcloud.org. Leave empty for http://localhost:5173."
   type         = "string"
   default      = ""
   mutable      = true
 }
 
-data "coder_parameter" "media_host_path" {
-  name         = "media_host_path"
-  display_name = "Media folder on the Docker host"
-  description  = "Optional absolute path on the Docker host mounted read-only at /media for libraries. Leave empty to use ~/projects/flixer-data/media."
-  type         = "string"
-  default      = ""
+data "coder_parameter" "cores" {
+  name         = "cores"
+  display_name = "CPU Cores"
+  type         = "number"
+  default      = "4"
   mutable      = true
+}
+
+data "coder_parameter" "memory" {
+  name         = "memory"
+  display_name = "Memory (MB)"
+  type         = "number"
+  default      = "4096"
+  mutable      = true
+}
+
+data "coder_parameter" "disk_size" {
+  name         = "disk_size"
+  display_name = "Disk Size (GB)"
+  type         = "number"
+  default      = "24"
+  mutable      = false
 }
 
 locals {
   workspace_name = lower("coder-${data.coder_workspace_owner.me.name}-${data.coder_workspace.me.name}")
-  public_url     = data.coder_parameter.public_url.value != "" ? trimsuffix(data.coder_parameter.public_url.value, "/") : "http://localhost:5175"
+  public_url     = data.coder_parameter.public_url.value != "" ? trimsuffix(data.coder_parameter.public_url.value, "/") : "http://localhost:5173"
   public_host    = regex("^https?://([^/:]+)", local.public_url)[0]
+  node_version   = "26.12.0"
+  go_version     = "1.26.0"
+}
+
+resource "random_integer" "vm_id" {
+  min = 160
+  max = 239
+}
+
+resource "tls_private_key" "workspace_ssh" {
+  algorithm = "ED25519"
 }
 
 resource "coder_agent" "main" {
@@ -85,7 +138,9 @@ resource "coder_agent" "main" {
     GIT_BASE_URL        = trimsuffix(data.coder_parameter.git_base_url.value, "/")
     PUBLIC_URL          = local.public_url
     PUBLIC_HOST         = local.public_host
-    WORKSPACE_CONTAINER_NAME = local.workspace_name
+    LANG                = "C.UTF-8"
+    LC_ALL              = "C.UTF-8"
+    PATH                = "/usr/local/go/bin:/home/coder/go/bin:/home/coder/.local/bin:/usr/local/bin:/usr/bin:/bin"
   }
 
   startup_script_behavior = "non-blocking"
@@ -107,7 +162,6 @@ resource "coder_agent" "main" {
   }
 }
 
-# Clones repositories, installs dependencies and starts the available development services.
 resource "coder_script" "stack" {
   agent_id           = coder_agent.main.id
   display_name       = "Flixer dev stack"
@@ -152,17 +206,7 @@ resource "coder_app" "pgboss_dashboard" {
   slug         = "pgboss"
   display_name = "Job Queues"
   icon         = "/icon/database.svg"
-  url          = "http://pgboss-dashboard:3000"
-  subdomain    = true
-  share        = "owner"
-}
-
-resource "coder_app" "redis_insight" {
-  agent_id     = coder_agent.main.id
-  slug         = "redis-insight"
-  display_name = "Redis Insight"
-  icon         = "/icon/database.svg"
-  url          = "http://redis-insight:5540"
+  url          = "http://localhost:3001"
   subdomain    = true
   share        = "owner"
 }
@@ -176,295 +220,222 @@ module "code-server" {
   order    = 1
 }
 
-resource "docker_image" "workspace" {
-  name = var.workspace_image != "" ? var.workspace_image : "coder-flixer-workspace:${substr(sha1(file("${path.module}/build/Dockerfile")), 0, 12)}"
+resource "proxmox_virtual_environment_container" "workspace" {
+  node_name     = var.proxmox_node
+  vm_id         = random_integer.vm_id.result
+  unprivileged  = true
+  started       = data.coder_workspace.me.start_count > 0
+  description   = "Coder workspace ${local.workspace_name}"
 
-  dynamic "build" {
-    for_each = var.workspace_image == "" ? [1] : []
-    content {
-      context = "${path.module}/build"
+  initialization {
+    hostname = substr(replace(local.workspace_name, "/[^a-z0-9-]/", "-"), 0, 63)
+
+    dns {
+      servers = ["172.16.0.1"]
     }
-  }
-  keep_locally = true
 
-  timeouts {
-    create = "60m"
-  }
-}
+    ip_config {
+      ipv4 {
+        address = "172.16.0.${random_integer.vm_id.result}/24"
+        gateway = "172.16.0.1"
+      }
+    }
 
-resource "docker_image" "samba" {
-  name = "coder-flixer-samba:${substr(sha1(join("", [file("${path.module}/samba/Dockerfile"), file("${path.module}/samba/entrypoint.sh"), file("${path.module}/samba/smb.conf")])), 0, 12)}"
-  build {
-    context = "${path.module}/samba"
-  }
-  keep_locally = true
-}
-
-resource "docker_image" "pgboss_dashboard" {
-  name = "coder-flixer-pgboss-dashboard:${substr(sha1(file("${path.module}/pgboss/Dockerfile")), 0, 12)}"
-  build {
-    context = "${path.module}/pgboss"
-  }
-  keep_locally = true
-}
-
-resource "docker_network" "stack" {
-  name = "${local.workspace_name}-${data.coder_workspace.me.id}"
-}
-
-resource "docker_volume" "home" {
-  name = "${local.workspace_name}-${data.coder_workspace.me.id}-home"
-  lifecycle {
-    ignore_changes = all
-  }
-}
-
-resource "docker_volume" "data" {
-  name = "${local.workspace_name}-${data.coder_workspace.me.id}-data"
-  lifecycle {
-    ignore_changes = all
-  }
-}
-
-resource "docker_volume" "redis" {
-  name = "${local.workspace_name}-${data.coder_workspace.me.id}-redis"
-  lifecycle {
-    ignore_changes = all
-  }
-}
-
-resource "docker_volume" "redis_insight" {
-  name = "${local.workspace_name}-${data.coder_workspace.me.id}-redis-insight"
-  lifecycle {
-    ignore_changes = all
-  }
-}
-
-resource "docker_volume" "meilisearch" {
-  name = "${local.workspace_name}-${data.coder_workspace.me.id}-meilisearch"
-  lifecycle {
-    ignore_changes = all
-  }
-}
-
-resource "docker_volume" "tailscale" {
-  name = "${local.workspace_name}-${data.coder_workspace.me.id}-tailscale"
-  lifecycle {
-    ignore_changes = all
-  }
-}
-
-resource "docker_container" "postgres" {
-  count   = data.coder_workspace.me.start_count
-  image   = "postgres:16-alpine"
-  name    = "${local.workspace_name}-postgres"
-  restart = "unless-stopped"
-  env = [
-    "POSTGRES_USER=flixer",
-    "POSTGRES_PASSWORD=flixer",
-    "POSTGRES_DB=flixer",
-    "PGDATA=/data/database",
-  ]
-  networks_advanced {
-    name    = docker_network.stack.name
-    aliases = ["postgres"]
-  }
-  volumes {
-    volume_name    = docker_volume.data.name
-    container_path = "/data"
-  }
-}
-
-resource "docker_container" "redis" {
-  count   = data.coder_workspace.me.start_count
-  image   = "redis:7-alpine"
-  name    = "${local.workspace_name}-redis"
-  restart = "unless-stopped"
-  command = ["redis-server", "--appendonly", "yes"]
-  networks_advanced {
-    name    = docker_network.stack.name
-    aliases = ["redis"]
-  }
-  volumes {
-    volume_name    = docker_volume.redis.name
-    container_path = "/data"
-  }
-}
-
-resource "docker_container" "pgboss_dashboard" {
-  count   = data.coder_workspace.me.start_count
-  image   = docker_image.pgboss_dashboard.name
-  name    = "${local.workspace_name}-pgboss-dashboard"
-  restart = "unless-stopped"
-  env = [
-    "DATABASE_URL=postgres://flixer:flixer@postgres:5432/flixer",
-    "PGBOSS_DASHBOARD_READ_ONLY=1",
-  ]
-  networks_advanced {
-    name    = docker_network.stack.name
-    aliases = ["pgboss-dashboard"]
-  }
-  depends_on = [docker_container.postgres]
-}
-
-resource "docker_container" "redis_insight" {
-  count   = data.coder_workspace.me.start_count
-  image   = "redis/redisinsight:latest"
-  name    = "${local.workspace_name}-redis-insight"
-  restart = "unless-stopped"
-  networks_advanced {
-    name    = docker_network.stack.name
-    aliases = ["redis-insight"]
-  }
-  volumes {
-    volume_name    = docker_volume.redis_insight.name
-    container_path = "/data"
-  }
-  depends_on = [docker_container.redis]
-}
-
-resource "docker_container" "meilisearch" {
-  count   = data.coder_workspace.me.start_count
-  image   = "getmeili/meilisearch:v1.12"
-  name    = "${local.workspace_name}-meilisearch"
-  restart = "unless-stopped"
-  env = [
-    "MEILI_ENV=development",
-    "MEILI_NO_ANALYTICS=true",
-    "MEILI_EXPERIMENTAL_DISABLE_VECTOR_STORE=true",
-  ]
-  command = [
-    "/bin/sh",
-    "-c",
-    "while [ ! -s /shared-home/.flixer-run/app-secret ]; do sleep 1; done; export MEILI_MASTER_KEY=\"$(cat /shared-home/.flixer-run/app-secret)\"; exec /bin/meilisearch",
-  ]
-  networks_advanced {
-    name    = docker_network.stack.name
-    aliases = ["meilisearch"]
-  }
-  volumes {
-    volume_name    = docker_volume.meilisearch.name
-    container_path = "/meili_data"
-  }
-  volumes {
-    volume_name    = docker_volume.home.name
-    container_path = "/shared-home"
-    read_only      = true
-  }
-}
-
-resource "docker_container" "workspace" {
-  count    = data.coder_workspace.me.start_count
-  image    = docker_image.workspace.name
-  name     = local.workspace_name
-  hostname = data.coder_workspace.me.name
-  # Reach the Coder server when its access URL is localhost.
-  entrypoint = ["sh", "-c", replace(coder_agent.main.init_script, "/localhost|127\\.0\\.0\\.1/", "host.docker.internal")]
-  env        = ["CODER_AGENT_TOKEN=${coder_agent.main.token}"]
-
-  # Lets flixer mount SMB shares (via sudo, see SMB_MOUNT_SUDO). mount.cifs also needs
-  # DAC_READ_SEARCH, or it fails with "Unable to apply new capability set".
-  capabilities {
-    add = ["SYS_ADMIN", "DAC_READ_SEARCH"]
-  }
-
-  host {
-    host = "host.docker.internal"
-    ip   = "host-gateway"
-  }
-
-  # Flixer's built-in mail server (inbound SMTP). The firewall forwards public port 25 to this host port.
-  ports {
-    internal = 2525
-    external = 2525
-    protocol = "tcp"
-  }
-
-  networks_advanced {
-    name = docker_network.stack.name
-  }
-
-  volumes {
-    host_path      = "/var/run/docker.sock"
-    container_path = "/var/run/docker.sock"
-  }
-
-  volumes {
-    volume_name    = docker_volume.home.name
-    container_path = "/home/coder"
-  }
-
-  volumes {
-    volume_name    = docker_volume.data.name
-    container_path = "/home/coder/projects/flixer-data"
-  }
-
-  dynamic "volumes" {
-    for_each = data.coder_parameter.media_host_path.value != "" ? [data.coder_parameter.media_host_path.value] : []
-    content {
-      host_path      = volumes.value
-      container_path = "/media"
-      read_only      = true
+    user_account {
+      keys = [tls_private_key.workspace_ssh.public_key_openssh]
     }
   }
 
-  depends_on = [docker_container.postgres, docker_container.redis, docker_container.meilisearch]
+  cpu {
+    cores = tonumber(data.coder_parameter.cores.value)
+  }
+
+  memory {
+    dedicated = tonumber(data.coder_parameter.memory.value)
+    swap      = 512
+  }
+
+  disk {
+    datastore_id = var.proxmox_datastore
+    size         = tonumber(data.coder_parameter.disk_size.value)
+  }
+
+  network_interface {
+    name   = "eth0"
+    bridge = var.proxmox_bridge
+  }
+
+  operating_system {
+    template_file_id = var.proxmox_template
+    type             = "debian"
+  }
+
+  features {
+    nesting = true
+  }
 }
 
-resource "docker_container" "tailscale" {
-  count   = data.coder_workspace.me.start_count
-  image   = "tailscale/tailscale:stable"
-  name    = "${local.workspace_name}-tailscale"
-  restart = "unless-stopped"
+resource "terraform_data" "bootstrap" {
+  count = data.coder_workspace.me.start_count
 
-  network_mode = "container:${docker_container.workspace[count.index].id}"
-
-  env = [
-    "TS_AUTHKEY=${var.tailscale_auth_key}",
-    "TS_AUTH_ONCE=true",
-    "TS_HOSTNAME=${local.workspace_name}",
-    "TS_STATE_DIR=/var/lib/tailscale",
-    "TS_USERSPACE=false",
-    "TS_EXTRA_ARGS=--accept-dns=false",
+  triggers_replace = [
+    proxmox_virtual_environment_container.workspace.id,
+    coder_agent.main.id,
   ]
 
-  capabilities {
-    add = ["NET_ADMIN", "NET_RAW"]
+  connection {
+    type        = "ssh"
+    host        = "172.16.0.${random_integer.vm_id.result}"
+    user        = "root"
+    private_key = tls_private_key.workspace_ssh.private_key_openssh
+    timeout     = "5m"
   }
 
-  devices {
-    host_path      = "/dev/net/tun"
-    container_path = "/dev/net/tun"
-    permissions    = "rwm"
+  provisioner "remote-exec" {
+    inline = [
+      <<-EOT
+      set -euo pipefail
+
+      if [ ! -f /var/lib/coder-provisioned-v2 ]; then
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get update
+        apt-get install -y --no-install-recommends \
+          curl ca-certificates gnupg xz-utils sudo git unzip \
+          ffmpeg postgresql postgresql-client redis-server \
+          iputils-ping build-essential cifs-utils openssl \
+          python3 python3-venv python3-pip ruby
+
+        # Ruby gems used by flixer-stack status/logs
+        gem install --no-document tty-table tty-logger pastel
+
+        # GitHub CLI (gh)
+        if ! command -v gh >/dev/null 2>&1; then
+          curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg \
+            | dd of=/usr/share/keyrings/githubcli-archive-keyring.gpg
+          chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" \
+            > /etc/apt/sources.list.d/github-cli.list
+          apt-get update && apt-get install -y --no-install-recommends gh
+        fi
+
+        # Node.js ${local.node_version}
+        ARCH="$(dpkg --print-architecture)"
+        NODE_ARCH="$([ "$ARCH" = "arm64" ] && echo arm64 || echo x64)"
+        curl -fsSL "https://nodejs.org/dist/v${local.node_version}/node-v${local.node_version}-linux-$${NODE_ARCH}.tar.xz" \
+          | tar -xJ -C /usr/local --strip-components=1
+
+        # Go ${local.go_version}
+        curl -fsSL "https://go.dev/dl/go${local.go_version}.linux-$${ARCH}.tar.gz" \
+          | tar -xz -C /usr/local
+
+        # Meilisearch v1.12
+        MEILI_ARCH="$([ "$ARCH" = "arm64" ] && echo aarch64 || echo amd64)"
+        curl -fsSL "https://github.com/meilisearch/meilisearch/releases/download/v1.12.8/meilisearch-linux-$${MEILI_ARCH}" \
+          -o /usr/local/bin/meilisearch
+        chmod +x /usr/local/bin/meilisearch
+        mkdir -p /var/lib/meilisearch
+
+        # @pg-boss/dashboard
+        npm install -g @pg-boss/dashboard@1.13.1
+
+        # coder user with passwordless sudo
+        if ! id -u coder >/dev/null 2>&1; then
+          useradd -m -s /bin/bash coder
+        fi
+        echo "coder ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/coder
+        chmod 0440 /etc/sudoers.d/coder
+
+        # Configure PostgreSQL user/db for Flixer
+        systemctl enable --now postgresql
+        su - postgres -c "psql -tc \"SELECT 1 FROM pg_roles WHERE rolname='flixer'\" | grep -q 1 || psql -c \"CREATE USER flixer WITH PASSWORD 'flixer' SUPERUSER;\""
+        su - postgres -c "psql -tc \"SELECT 1 FROM pg_database WHERE datname='flixer'\" | grep -q 1 || psql -c \"CREATE DATABASE flixer OWNER flixer;\""
+
+        # Configure Redis
+        systemctl enable --now redis-server
+
+        # Local service aliases
+        grep -qE '(^|[[:space:]])postgres([[:space:]]|$)' /etc/hosts \
+          || echo "127.0.0.1 postgres redis meilisearch indexer streamer" >> /etc/hosts
+
+        touch /var/lib/coder-provisioned-v2
+      fi
+
+      cat > /etc/default/locale <<'LOCALE_EOF'
+LANG=C.UTF-8
+LC_ALL=C.UTF-8
+LOCALE_EOF
+
+      cat > /etc/profile.d/go.sh <<'GO_PATH_EOF'
+export PATH="/usr/local/go/bin:$HOME/go/bin:$PATH"
+GO_PATH_EOF
+
+      # Meilisearch systemd unit (uses APP_SECRET once setup.sh creates it)
+      cat > /etc/systemd/system/meilisearch.service <<'MEILI_EOF'
+[Unit]
+Description=Meilisearch
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/bin/sh -c 'while [ ! -s /home/coder/.flixer-run/app-secret ]; do sleep 1; done; export MEILI_MASTER_KEY="$(cat /home/coder/.flixer-run/app-secret)"; exec /usr/local/bin/meilisearch --db-path /var/lib/meilisearch --http-addr 127.0.0.1:7700 --env development --no-analytics'
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+MEILI_EOF
+
+      # pg-boss-dashboard systemd unit on port 3001
+      cat > /etc/systemd/system/pgboss-dashboard.service <<'PGBOSS_EOF'
+[Unit]
+Description=pg-boss Dashboard
+After=postgresql.service
+
+[Service]
+Type=simple
+Environment=PORT=3001
+Environment=PGBOSS_DATABASE_URL=postgres://flixer:flixer@127.0.0.1:5432/flixer
+ExecStart=/usr/local/bin/pg-boss-dashboard
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+PGBOSS_EOF
+
+      # Coder agent init script
+      cat > /usr/local/bin/coder-agent-start.sh <<'AGENT_EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+export CODER_AGENT_TOKEN="${coder_agent.main.token}"
+${replace(coder_agent.main.init_script, "/\\r/", "")}
+AGENT_EOF
+      chmod +x /usr/local/bin/coder-agent-start.sh
+      chown coder:coder /usr/local/bin/coder-agent-start.sh
+
+      cat > /etc/systemd/system/coder-agent.service <<'SVC_EOF'
+[Unit]
+Description=Coder Workspace Agent
+After=network-online.target postgresql.service redis-server.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=coder
+WorkingDirectory=/home/coder
+Environment=HOME=/home/coder
+Environment=CODER_AGENT_TOKEN=${coder_agent.main.token}
+ExecStart=/usr/local/bin/coder-agent-start.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+SVC_EOF
+
+      systemctl daemon-reload
+      systemctl enable --now meilisearch pgboss-dashboard coder-agent
+      EOT
+    ]
   }
-
-  volumes {
-    volume_name    = docker_volume.tailscale.name
-    container_path = "/var/lib/tailscale"
-  }
-
-  depends_on = [docker_container.workspace]
-}
-
-resource "docker_container" "samba" {
-  count   = data.coder_workspace.me.start_count
-  image   = docker_image.samba.name
-  name    = "${local.workspace_name}-samba"
-  restart = "unless-stopped"
-
-  network_mode = "container:${docker_container.tailscale[count.index].id}"
-
-  env = ["SMB_PASSWORD=${var.smb_password}"]
-
-  volumes {
-    volume_name    = docker_volume.home.name
-    container_path = "/home/coder"
-  }
-
-  volumes {
-    volume_name    = docker_volume.data.name
-    container_path = "/home/coder/projects/flixer-data"
-  }
-
-  depends_on = [docker_container.tailscale]
 }
