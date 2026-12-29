@@ -109,11 +109,13 @@ data "coder_parameter" "disk_size" {
 }
 
 locals {
-  workspace_name = lower("coder-${data.coder_workspace_owner.me.name}-${data.coder_workspace.me.name}")
-  public_url     = data.coder_parameter.public_url.value != "" ? trimsuffix(data.coder_parameter.public_url.value, "/") : "http://localhost:5173"
-  public_host    = regex("^https?://([^/:]+)", local.public_url)[0]
-  node_version   = "26.12.0"
-  go_version     = "1.26.0"
+  workspace_name     = lower("coder-${data.coder_workspace_owner.me.name}-${data.coder_workspace.me.name}")
+  access_host        = trimsuffix(replace(data.coder_workspace.me.access_url, "/^https?:///", ""), "/")
+  default_public_url = can(regex("^localhost(:|$)|^127\\.", local.access_host)) ? "http://localhost:5173" : "https://web--${lower(data.coder_workspace.me.name)}--${lower(data.coder_workspace_owner.me.name)}.${local.access_host}"
+  public_url         = data.coder_parameter.public_url.value != "" ? trimsuffix(data.coder_parameter.public_url.value, "/") : local.default_public_url
+  public_host        = regex("^https?://([^/:]+)", local.public_url)[0]
+  node_version       = "26.12.0"
+  go_version         = "1.26.0"
 }
 
 resource "random_integer" "vm_id" {
