@@ -21,9 +21,15 @@ variable "proxmox_api_url" {
   default     = "https://192.168.0.3:8006/"
 }
 
-variable "proxmox_api_token" {
+variable "proxmox_username" {
   type        = string
-  description = "Proxmox VE API token (user@realm!tokenid=secret)."
+  description = "Proxmox VE username (e.g. root@pam, required for privileged LXC CIFS mounts)."
+  default     = "root@pam"
+}
+
+variable "proxmox_password" {
+  type        = string
+  description = "Proxmox VE password for proxmox_username."
   sensitive   = true
 }
 
@@ -52,9 +58,10 @@ variable "proxmox_bridge" {
 }
 
 provider "proxmox" {
-  endpoint  = var.proxmox_api_url
-  api_token = var.proxmox_api_token
-  insecure  = true
+  endpoint = var.proxmox_api_url
+  username = var.proxmox_username
+  password = var.proxmox_password
+  insecure = true
 }
 
 data "coder_provisioner" "me" {}
@@ -225,7 +232,7 @@ module "code-server" {
 resource "proxmox_virtual_environment_container" "workspace" {
   node_name     = var.proxmox_node
   vm_id         = random_integer.vm_id.result
-  unprivileged  = true
+  unprivileged  = false
   started       = data.coder_workspace.me.start_count > 0
   description   = "Coder workspace ${local.workspace_name}"
 
@@ -274,6 +281,7 @@ resource "proxmox_virtual_environment_container" "workspace" {
 
   features {
     nesting = true
+    mount   = ["cifs"]
   }
 }
 
