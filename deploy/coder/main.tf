@@ -225,7 +225,7 @@ module "code-server" {
 resource "proxmox_virtual_environment_container" "workspace" {
   node_name     = var.proxmox_node
   vm_id         = random_integer.vm_id.result
-  unprivileged  = true
+  unprivileged  = false
   started       = data.coder_workspace.me.start_count > 0
   description   = "Coder workspace ${local.workspace_name}"
 
@@ -274,6 +274,7 @@ resource "proxmox_virtual_environment_container" "workspace" {
 
   features {
     nesting = true
+    mount   = ["cifs"]
   }
 }
 
