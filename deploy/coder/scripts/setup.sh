@@ -102,8 +102,6 @@ DATA_DIR=$ROOT/flixer-data
 MEDIA_PATH=$ROOT/flixer-data/media
 STREAM_MEDIA_ROOT=$ROOT/flixer-data/media
 MEILISEARCH_URL=http://127.0.0.1:7700
-DATABASE_URL=postgres://flixer:flixer@127.0.0.1:5432/flixer
-REDIS_URL=redis://127.0.0.1:6379
 SMB_MOUNT_SUDO=true
 FLIXER_AI_URL=http://localhost:8094
 EOF
@@ -173,12 +171,6 @@ set_managed_env "$ROOT/flixer-ai/.env" FLIXER_URL http://127.0.0.1:8083
 set_managed_env "$ROOT/flixer-ai/.env" FLIXER_INTERNAL_TOKEN_FILE "$HOME/.flixer-run/app-secret"
 if ! grep -q '^UPDATER_URL=' "$ROOT/flixer/.env"; then
   printf 'UPDATER_URL=http://127.0.0.1:8093\n' >> "$ROOT/flixer/.env"
-fi
-if ! grep -q '^DATABASE_URL=' "$ROOT/flixer/.env"; then
-  printf 'DATABASE_URL=postgres://flixer:flixer@127.0.0.1:5432/flixer\n' >> "$ROOT/flixer/.env"
-fi
-if ! grep -q '^REDIS_URL=' "$ROOT/flixer/.env"; then
-  printf 'REDIS_URL=redis://127.0.0.1:6379\n' >> "$ROOT/flixer/.env"
 fi
 
 cat > "$HOME/bin/flixer-stack" <<'EOS'
