@@ -333,7 +333,8 @@ start_one() {
   if [ "$1" = logger ]; then
     build_logger || return 1
     mkdir -p -m 700 "$RUN/logger" || return 1
-    (cd "$dir" && FLIXER_URL=http://127.0.0.1:8083 nohup setsid "$RUN/flixer-logger" --data-dir "$ROOT/flixer-data" --bootstrap-owner-file "$RUN/logger/owner-token" --listen 127.0.0.1:8098 </dev/null >>"$log_file" 2>&1 & echo "$!" > "$pidfile")
+    (cd "$dir" && exec env FLIXER_URL=http://127.0.0.1:8083 nohup setsid "$RUN/flixer-logger" --data-dir "$ROOT/flixer-data" --bootstrap-owner-file "$RUN/logger/owner-token" --listen 127.0.0.1:8098) </dev/null >>"$log_file" 2>&1 &
+    echo "$!" > "$pidfile"
     start_forwarder "$1" "$log_file"
     echo "started logger (log: $log_file)"
     return
@@ -348,16 +349,17 @@ start_one() {
   export SMB_MOUNT_SUDO="${SMB_MOUNT_SUDO:-true}"
 
   if [ "$1" = ai ]; then
-    (cd "$dir" && nohup setsid bash -c "set -a; [ -f .env ] && . ./.env; set +a; export FLIXER_DEVELOPMENT_BUILD=true; while [ ! -s \"\$APP_SECRET_FILE\" ]; do sleep 1; done; exec $cmd" </dev/null >>"$log_file" 2>&1 & echo "$!" > "$pidfile")
+    (cd "$dir" && exec nohup setsid bash -c "set -a; [ -f .env ] && . ./.env; set +a; export FLIXER_DEVELOPMENT_BUILD=true; while [ ! -s \"\$APP_SECRET_FILE\" ]; do sleep 1; done; exec $cmd") </dev/null >>"$log_file" 2>&1 &
   elif [ "$1" = updater ]; then
-    (cd "$dir" && UPDATER_MODE=development SENTRY_ENVIRONMENT=development LISTEN_HOST=127.0.0.1 PORT=8093 DATA_PATH="$ROOT/flixer-data" STATE_DIR="$ROOT/flixer-data/updater-state" FLIXER_URL=http://127.0.0.1:8083 STREAM_TOKEN_SECRET_FILE="$APP_SECRET_FILE" nohup setsid bash -c 'while [ ! -s "$STREAM_TOKEN_SECRET_FILE" ]; do sleep 1; done; exec go run ./cmd/flixer-updater' </dev/null >>"$log_file" 2>&1 & echo "$!" > "$pidfile")
+    (cd "$dir" && exec env UPDATER_MODE=development SENTRY_ENVIRONMENT=development LISTEN_HOST=127.0.0.1 PORT=8093 DATA_PATH="$ROOT/flixer-data" STATE_DIR="$ROOT/flixer-data/updater-state" FLIXER_URL=http://127.0.0.1:8083 STREAM_TOKEN_SECRET_FILE="$APP_SECRET_FILE" nohup setsid bash -c 'while [ ! -s "$STREAM_TOKEN_SECRET_FILE" ]; do sleep 1; done; exec go run ./cmd/flixer-updater') </dev/null >>"$log_file" 2>&1 &
   elif [ "$1" = streamer ] || [ "$1" = indexer ]; then
-    (cd "$dir" && nohup setsid bash -c 'set -a; [ -f .env ] && . ./.env; set +a; version=$(tr -d "[:space:]" < VERSION) || exit 1; [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid VERSION" >&2; exit 1; }; export APP_VERSION="$version-dev"; exec go run ./cmd/flixer-'"$1" </dev/null >>"$log_file" 2>&1 & echo "$!" > "$pidfile")
+    (cd "$dir" && exec nohup setsid bash -c 'set -a; [ -f .env ] && . ./.env; set +a; version=$(tr -d "[:space:]" < VERSION) || exit 1; [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid VERSION" >&2; exit 1; }; export APP_VERSION="$version-dev"; exec go run ./cmd/flixer-'"$1") </dev/null >>"$log_file" 2>&1 &
   elif [ "$1" = api ]; then
-    (cd "$dir" && nohup setsid bash -c "set -a; [ -f .env ] && . ./.env; set +a; export FLIXER_DEVELOPMENT_BUILD=true; exec $cmd" </dev/null >>"$log_file" 2>&1 & echo "$!" > "$pidfile")
+    (cd "$dir" && exec nohup setsid bash -c "set -a; [ -f .env ] && . ./.env; set +a; export FLIXER_DEVELOPMENT_BUILD=true; exec $cmd") </dev/null >>"$log_file" 2>&1 &
   else
-    (cd "$dir" && nohup setsid bash -c "set -a; [ -f .env ] && . ./.env; set +a; exec $cmd" </dev/null >>"$log_file" 2>&1 & echo "$!" > "$pidfile")
+    (cd "$dir" && exec nohup setsid bash -c "set -a; [ -f .env ] && . ./.env; set +a; exec $cmd") </dev/null >>"$log_file" 2>&1 &
   fi
+  echo "$!" > "$pidfile"
   start_forwarder "$1" "$log_file"
   echo "started $1 (log: $log_file)"
 }
