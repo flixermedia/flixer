@@ -694,7 +694,7 @@ case "${1:-status}" in
     svcs="$(targets "${@:2}")"
     reset_secret $svcs
     each_parallel start_one $svcs
-    [ "$WAIT_FOR_READY" = 1 ] && wait_ready "$WAIT_TIMEOUT" $svcs
+    if [ "$WAIT_FOR_READY" = 1 ]; then wait_ready "$WAIT_TIMEOUT" $svcs; fi
     ;;
   stop) each_parallel stop_one $(targets "${@:2}") ;;
   restart)
@@ -703,7 +703,7 @@ case "${1:-status}" in
     each_parallel stop_one $svcs
     reset_secret $svcs
     each_parallel start_one $svcs
-    [ "$WAIT_FOR_READY" = 1 ] && wait_ready "$WAIT_TIMEOUT" $svcs
+    if [ "$WAIT_FOR_READY" = 1 ]; then wait_ready "$WAIT_TIMEOUT" $svcs; fi
     ;;
   status) {
     for s in $SERVICES; do
