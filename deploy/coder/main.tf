@@ -283,6 +283,11 @@ resource "proxmox_virtual_environment_container" "workspace" {
     nesting = true
     mount   = ["cifs"]
   }
+
+  mount_point {
+    volume = "/tank/coder"
+    path   = "/mnt/coder"
+  }
 }
 
 resource "terraform_data" "bootstrap" {
