@@ -438,6 +438,12 @@ GO_PATH_EOF
         /tmp/nvidia.run --no-kernel-module --silent --no-questions --accept-license
         rm -f /tmp/nvidia.run
       fi
+      if [ ! -f /var/lib/nvidia-patched-580.142 ]; then
+        curl -fsSL "https://raw.githubusercontent.com/keylase/nvidia-patch/master/patch.sh" -o /tmp/nvidia-patch.sh
+        chmod +x /tmp/nvidia-patch.sh
+        /tmp/nvidia-patch.sh && touch /var/lib/nvidia-patched-580.142
+        rm -f /tmp/nvidia-patch.sh
+      fi
 
       # Meilisearch systemd unit (uses APP_SECRET once setup.sh creates it)
       cat > /etc/systemd/system/meilisearch.service <<'MEILI_EOF'
