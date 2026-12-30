@@ -103,7 +103,7 @@ data "coder_parameter" "memory" {
   name         = "memory"
   display_name = "Memory (MB)"
   type         = "number"
-  default      = "4096"
+  default      = "12288"
   mutable      = true
 }
 
@@ -260,7 +260,7 @@ resource "proxmox_virtual_environment_container" "workspace" {
 
   memory {
     dedicated = tonumber(data.coder_parameter.memory.value)
-    swap      = 512
+    swap      = 2048
   }
 
   disk {
@@ -502,6 +502,7 @@ WorkingDirectory=/home/coder
 Environment=HOME=/home/coder
 Environment=CODER_AGENT_TOKEN=${coder_agent.main.token}
 ExecStart=/usr/local/bin/coder-agent-start.sh
+OOMPolicy=continue
 Restart=always
 RestartSec=5
 
