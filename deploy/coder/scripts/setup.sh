@@ -20,13 +20,22 @@ sudo chown -R "$(id -u):$(id -g)" "$ROOT/flixer-data/logs/logger"
 chmod 0700 "$ROOT/flixer-data/logs/logger"
 export PATH="$HOME/bin:$PATH"
 
+clone_repo() {
+  local url="$1" dest="$2"
+  if git ls-remote --exit-code --heads "$url" dev >/dev/null 2>&1; then
+    git clone -b dev "$url" "$dest"
+  else
+    git clone "$url" "$dest"
+  fi
+}
+
 for repo in flixer flixer-web flixer-indexer flixer-streamer flixer-updater flixer-docs flixer-cloud flixer-ai; do
   if [ ! -d "$ROOT/$repo/.git" ]; then
     if [ "$repo" = flixer-cloud ]; then
-      git clone "${GIT_BASE_URL}/$repo.git" "$ROOT/$repo" || \
+      clone_repo "${GIT_BASE_URL}/$repo.git" "$ROOT/$repo" || \
         echo "Warning: could not clone optional repository $repo; continuing." >&2
     else
-      git clone "${GIT_BASE_URL}/$repo.git" "$ROOT/$repo"
+      clone_repo "${GIT_BASE_URL}/$repo.git" "$ROOT/$repo"
     fi
   fi
 done
@@ -34,7 +43,7 @@ done
 # Logger is not yet published on every Git host. Preserve an existing checkout
 # and keep the rest of the workspace usable if provisioning it fails.
 if [ ! -e "$ROOT/flixer-logger" ]; then
-  git clone "${GIT_BASE_URL}/flixer-logger.git" "$ROOT/flixer-logger" || \
+  clone_repo "${GIT_BASE_URL}/flixer-logger.git" "$ROOT/flixer-logger" || \
     echo "Warning: could not clone flixer-logger; logger lifecycle is unavailable until a checkout is supplied." >&2
 elif [ ! -d "$ROOT/flixer-logger/.git" ]; then
   echo "Warning: $ROOT/flixer-logger exists but is not a Git checkout; preserving it." >&2
