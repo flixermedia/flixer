@@ -286,7 +286,7 @@ resource "proxmox_virtual_environment_container" "workspace" {
 
   mount_point {
     volume = "/tank/coder"
-    path   = "/mnt/coder"
+    path   = "/home/coder/projects"
   }
 }
 
