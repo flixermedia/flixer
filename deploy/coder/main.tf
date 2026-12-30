@@ -149,7 +149,6 @@ resource "coder_agent" "main" {
     PUBLIC_HOST         = local.public_host
     LANG                = "C.UTF-8"
     LC_ALL              = "C.UTF-8"
-    PATH                = "/usr/local/go/bin:/home/coder/go/bin:/home/coder/.local/bin:/usr/local/bin:/usr/bin:/bin"
   }
 
   startup_script_behavior = "non-blocking"
@@ -342,6 +341,8 @@ resource "terraform_data" "bootstrap" {
         # Go ${local.go_version}
         curl -fsSL "https://go.dev/dl/go${local.go_version}.linux-$${ARCH}.tar.gz" \
           | tar -xz -C /usr/local
+        ln -sf /usr/local/go/bin/go /usr/local/bin/go
+        ln -sf /usr/local/go/bin/gofmt /usr/local/bin/gofmt
 
         # Meilisearch v1.12
         MEILI_ARCH="$([ "$ARCH" = "arm64" ] && echo aarch64 || echo amd64)"
