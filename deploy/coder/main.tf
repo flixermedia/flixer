@@ -287,6 +287,46 @@ resource "proxmox_virtual_environment_container" "workspace" {
     volume = "/tank/coder"
     path   = "/home/coder"
   }
+
+  device_passthrough {
+    path = "/dev/nvidia0"
+    gid  = 44
+  }
+
+  device_passthrough {
+    path = "/dev/nvidia1"
+    gid  = 44
+  }
+
+  device_passthrough {
+    path = "/dev/nvidiactl"
+    gid  = 44
+  }
+
+  device_passthrough {
+    path = "/dev/nvidia-modeset"
+    gid  = 44
+  }
+
+  device_passthrough {
+    path = "/dev/nvidia-uvm"
+    gid  = 44
+  }
+
+  device_passthrough {
+    path = "/dev/nvidia-uvm-tools"
+    gid  = 44
+  }
+
+  device_passthrough {
+    path = "/dev/nvidia-caps/nvidia-cap1"
+    gid  = 44
+  }
+
+  device_passthrough {
+    path = "/dev/nvidia-caps/nvidia-cap2"
+    gid  = 44
+  }
 }
 
 resource "terraform_data" "bootstrap" {
@@ -360,6 +400,7 @@ resource "terraform_data" "bootstrap" {
         fi
         echo "coder ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/coder
         chmod 0440 /etc/sudoers.d/coder
+        usermod -aG video,render coder || true
 
         # Configure PostgreSQL user/db for Flixer
         systemctl enable --now postgresql
@@ -388,6 +429,15 @@ GO_PATH_EOF
       # Allow unprivileged users (coder) to run ping inside Debian 13 LXC
       printf 'net.ipv4.ping_group_range = 0 65535\n' > /etc/sysctl.d/99-ping.conf
       sysctl -q -w net.ipv4.ping_group_range="0 65535" || true
+
+      # NVIDIA userspace libraries (NVDEC/NVENC/CUDA) matching Proxmox host driver 580.142
+      usermod -aG video,render coder || true
+      if [ ! -x /usr/bin/nvidia-smi ]; then
+        curl -fsSL "https://us.download.nvidia.com/XFree86/Linux-x86_64/580.142/NVIDIA-Linux-x86_64-580.142.run" -o /tmp/nvidia.run
+        chmod +x /tmp/nvidia.run
+        /tmp/nvidia.run --no-kernel-module --silent --no-questions --accept-license
+        rm -f /tmp/nvidia.run
+      fi
 
       # Meilisearch systemd unit (uses APP_SECRET once setup.sh creates it)
       cat > /etc/systemd/system/meilisearch.service <<'MEILI_EOF'
