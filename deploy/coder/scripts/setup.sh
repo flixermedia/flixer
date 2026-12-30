@@ -2,6 +2,7 @@
 # Runs on every workspace start: clones the repos, writes .env files, installs dependencies,
 # then (re)starts the stack with `flixer-stack`.
 set -euo pipefail
+export PATH="/usr/local/go/bin:$HOME/go/bin:$HOME/.local/bin:$PATH"
 
 ROOT="$HOME/projects"
 mkdir -p "$ROOT" "$HOME/bin"
